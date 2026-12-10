@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from core_box import build_ultra  # noqa: E402
+from core_box import LEDGER, build_ultra  # noqa: E402
 
 BOARD = "core.board.json"     # mech board ../boards/core/kicad/core.kicad_pcb --heights heights.json
 # buttons stand on their flange's flat back, the cap up: cap-down, the flange's ring hangs in the air

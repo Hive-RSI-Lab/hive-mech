@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mech.kicad import Port  # noqa: E402
 
-from core_box import GAP, T_PCB, base, button, light_pipe, lid, post_ports, rca_ports, tray  # noqa: E402
+from core_box import GAP, LEDGER, T_PCB, base, button, light_pipe, lid, post_ports, rca_ports, tray  # noqa: E402
 
 BOARD = "lite-main.board.json"   # mech board ../boards/lite-main/kicad/lite-main.kicad_pcb --heights heights.json
 PRINT = {"lid": "flip", "btn_SW1": "flip", "btn_SW2": "flip", "btn_SW3": "flip"}
