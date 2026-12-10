@@ -6,7 +6,9 @@
                                                  run it, export, fit-check, slice, render
     mech slice <part.stl ...> [--install]        PrusaSlicer's grams, support and time
     mech fit <enclosure.py> [--board B] [--heights H ...]
-                                                 the fit check alone
+                                                 the fit check (and the ledger check)
+    mech ledger <enclosure.py>                   the script's design values checked through
+                                                 pcb-flow's eng/ ledger alone (mech.ledger)
     mech coupon [-o DIR] [--no-slice]            the test print that calibrates mech/fits.json
     mech coupon --record lip=4 pilot=2 ... [--note N]
                                                  write back what fit on it (mech.coupon)
@@ -24,6 +26,8 @@ An enclosure script is plain Python with build123d:
     FIT = {"max_recess": 3.0}           # optional: fit.check's keyword args
     SLICE = {"fill_density": "15%",     # optional: PrusaSlicer options over
              "lid": {"perimeters": 3}}  # mech/slicer.ini, all parts or one
+    LEDGER = {"file": "box.calcs.json", # optional: the design values a calc or
+              "values": {"WALL": (2.4, "mm")}}  # a written rule backs (mech.ledger)
     def build(board):                   # board: mech.kicad.Board
         return {"base": ..., "lid": ...}  # assembled, in the board's frame
 
@@ -32,7 +36,9 @@ printed, enclosure.step (the assembly with the board as a slab, for
 Onshape or any CAD), board.json, fit.json, fit.md (the same report as a
 table, one pass/fail row per check), slice.json (each part sliced by
 PrusaSlicer, mech.slicer: filament grams, support volume, print time; also
-a table in fit.md) and the renders. --no-slice or MECH_SLICE=0 skips it.
+a table in fit.md), ledger.json (with LEDGER: eng's findings on the values;
+build and fit fail on an error there too) and the renders. --no-slice or
+MECH_SLICE=0 skips slicing.
 
 Heights (mech.kicad.read_heights) apply when the board is a .kicad_pcb read
 now: --heights (repeatable, relative to here or the script), else the
@@ -51,7 +57,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import slicer
+from . import ledger, slicer
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -173,6 +179,9 @@ def cmd_build(a, export=True) -> int:
     print(fit.summary(report))
     for wmsg in board.warnings:
         print(f"warning: {wmsg}")
+    led = ledger.check(script, mod)
+    if led is not None:
+        print(ledger.summary(led))
     if export:
         from build123d import Compound, export_step, export_stl
         out = Path(a.output) if a.output else script.parent / "out"
@@ -189,6 +198,8 @@ def cmd_build(a, export=True) -> int:
         export_step(Compound(children=asm), str(out / "enclosure.step"))
         (out / "board.json").write_text(board.to_json() + "\n", encoding="utf-8")
         (out / "fit.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+        if led is not None:
+            ledger.write(led, out)
         md = fit.markdown(report, script.parent.name)
         if not a.no_slice and os.environ.get("MECH_SLICE", "1") != "0":
             sliced = slice_printed(mod, {n: out / f"{n}.stl" for n in printed})
@@ -201,7 +212,19 @@ def cmd_build(a, export=True) -> int:
             from .render import render
             render(board, parts, out, title=script.parent.name)
         print(f"wrote {out}")
-    return 0 if report["ok"] else 1
+    return 0 if report["ok"] and (led is None or led["ok"]) else 1
+
+
+def cmd_ledger(a) -> int:
+    script = Path(a.script).resolve()
+    mod = load_script(script)
+    if not getattr(mod, "LEDGER", None):
+        raise SystemExit(f"{script}: no LEDGER")
+    led = ledger.check(script, mod)
+    if led is None:
+        return 1
+    print(ledger.summary(led))
+    return 0 if led["ok"] else 1
 
 
 def slice_printed(mod, stls: dict) -> dict | None:
@@ -349,6 +372,8 @@ def main(argv=None) -> int:
             s.add_argument("-o", "--output")
             s.add_argument("--no-render", action="store_true")
             s.add_argument("--no-slice", action="store_true", help="skip PrusaSlicer")
+    s = sub.add_parser("ledger", help="the script's LEDGER values checked through pcb-flow's eng/")
+    s.add_argument("script")
     s = sub.add_parser("slice", help="slice STLs with PrusaSlicer: grams, support, print time")
     s.add_argument("stl", nargs="*")
     s.add_argument("--install", action="store_true", help="fetch the pinned PrusaSlicer first")
@@ -374,6 +399,8 @@ def main(argv=None) -> int:
         return cmd_build(a)
     if a.cmd == "fit":
         return cmd_build(a, export=False)
+    if a.cmd == "ledger":
+        return cmd_ledger(a)
     if a.cmd == "slice":
         return cmd_slice(a)
     if a.cmd == "score":

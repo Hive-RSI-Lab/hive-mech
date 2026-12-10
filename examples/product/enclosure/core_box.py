@@ -58,6 +58,17 @@ RING = 0.8          # two 0.4 nozzle lines round the counterbore where it rises 
 PILLAR_OD = 6.0
 PILLAR_PILOT = 2.5  # M3 thread-forming into PETG
 PILLAR_SHORT = 0.2  # pillar ends this far above the board, so the screw pulls the lid onto the walls
+LID_SCREW_TORQUE = 0.4   # N*m, the assembly torque on the M3 screws that thread into the pillars
+
+# The values above that the design ledger backs (mech/ledger.py, core_box.calcs.json): a build checks
+# them through pcb-flow's eng/ and fails when one drifts from its entry or the screw's preload passes
+# the formed thread's strip force.
+LEDGER = {
+    "file": "core_box.calcs.json",
+    "values": {"WALL": (WALL, "mm"), "FLOOR": (FLOOR, "mm"), "LID": (LID, "mm"),
+               "STANDOFF": (STANDOFF, "mm"), "SCREW_CLEAR": (SCREW_CLEAR, "mm"),
+               "PILLAR_PILOT": (PILLAR_PILOT, "mm"), "LID_SCREW_TORQUE": (LID_SCREW_TORQUE, "N*m")},
+}
 
 RCA_HOLE = 12.0     # passes a plug's outer shell onto the 8.3 mm barrel
 RCA_CAP = 7.0       # its teardrop point is cut off 1 mm over the hole: a 3 mm bridge, and the upper one

@@ -1,0 +1,26 @@
+{
+ "schema": "eng-ledger/1",
+ "subject": "core-enclosure",
+ "note": "The design values core_box.py backs (its LEDGER), for Lite, Plus and Ultra. In SI; core_box.py is in mm and mech/ledger.py converts. mech build, mech fit and mech ledger check it through pcb-flow's eng/.",
+ "entries": [
+  {"id": "lid-screw",
+   "req": "M3 thread-forming screw from below into the lid's PETG pillar: tightened to the assembly torque, the preload must stay under the force that strips the formed thread",
+   "calc": "bolt_preload",
+   "args": {"torque": "@LID_SCREW_TORQUE", "d": "3m", "k": 0.2},
+   "sets": {"LID_SCREW_TORQUE": 0.4},
+   "limits": [{"key": "preload_n", "max": 850,
+               "why": "strip force of a formed M3 thread in PETG, pi d L tau / 2 with L = 6 mm engaged and tau = 30 MPa: about 850 N"}]},
+  {"id": "pilot", "fixed": {"PILLAR_PILOT": "2.5m"},
+   "why": "2.5 mm pilot for an M3 thread-forming screw into PETG"},
+  {"id": "clearance", "fixed": {"SCREW_CLEAR": "3.4m"},
+   "why": "ISO 273 medium clearance hole for M3, through the floor, standoff and board"},
+  {"id": "wall", "fixed": {"WALL": "2.4m"},
+   "why": "six perimeters of a 0.4 mm nozzle"},
+  {"id": "floor", "fixed": {"FLOOR": "2.0m"},
+   "why": "ten 0.2 mm layers; chosen, not computed: the feet and the counterbores' rings sit in it"},
+  {"id": "lid", "fixed": {"LID": "2.2m"},
+   "why": "eleven 0.2 mm layers; chosen, not computed: the pillars and the grille hang from it"},
+  {"id": "standoff", "fixed": {"STANDOFF": "5.0m"},
+   "why": "floor top to board bottom: the RCA, RJ45 and EC11 pins stick out 2.9 to 3.5 mm under the board"}
+ ]
+}

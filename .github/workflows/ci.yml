@@ -31,12 +31,21 @@ jobs:
         with:
           path: ${{ runner.temp }}/mech/prusaslicer-2.8.1
           key: prusaslicer-2.8.1-${{ runner.os }}
+      # pcb-flow's eng/ (pure Python) for mech.ledger: the product box's values checked
+      # through the design ledger (tests/test_ledger.py skips without it).
+      - uses: actions/checkout@v4
+        with:
+          repository: Hive-RSI-Lab/hive-pcb-flow
+          path: .pcb-flow
+          sparse-checkout: eng
+          persist-credentials: false
       - name: the suite (bin/mech test)
         shell: bash
         run: bin/mech test 2>&1 | tee "$RUNNER_TEMP/suite.log"; test "${PIPESTATUS[0]}" = 0
         env:
           MECH_HOME: ${{ runner.temp }}/mech
           MECH_NEED_SLICER: "1"
+          MECH_ENG: ${{ github.workspace }}/.pcb-flow
       # Job logs need a login; annotations don't, so the Hive can read what failed.
       - name: name the failing tests
         if: failure()
