@@ -595,7 +595,9 @@ def read_board(path: str | os.PathLike, edge_tol: float = EDGE_TOL, heights: dic
     size = [round(max(allx) - min(allx), 4), round(max(ally) - min(ally), 4)]
 
     holes, parts, ports, top_access = [], [], [], []
-    pcb_dir = path.parent
+    # Absolute: ${KIPRJMOD} expands to this folder, and a relative one would
+    # be joined to itself again in _resolve_model, losing every project model.
+    pcb_dir = path.resolve().parent
     for fp in find_all(root, "footprint"):
         lib = str(fp[1])
         at = find(fp, "at")
