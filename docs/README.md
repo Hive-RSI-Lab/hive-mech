@@ -187,7 +187,7 @@ alone. The checks:
 
 | check | what it means |
 |---|---|
-| board_clear | the board slab touches nothing |
+| board_clear | the board slab touches nothing; a peg may stand in a mounting hole that is wider than it |
 | board_gap | nothing comes within 0.1 mm of the board's edge (`FIT = {"min_gap": ...}`): a wall that only touches it passes board_clear, but a printed box won't take the board |
 | parts_apart | base, lid and buttons don't overlap as assembled |
 | lid_covers | from above, the lid's outline and the base's wall tops cover the base's whole plan: no strip left open over the cavity (holes cut into the lid don't count, nor a fit gap under 1 mm round a lid that drops inside the walls). Only with a `base` and a `lid` part; `FIT = {"lid": ..., "base": ...}` names others |

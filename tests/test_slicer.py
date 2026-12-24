@@ -150,9 +150,13 @@ def test_find_falls_back_to_the_shared_environment(tmp_path, monkeypatch):
     assert slicer.find() == own
 
 
-def test_a_bed_that_is_not_three_numbers_says_so():
-    from types import SimpleNamespace
+def test_a_bed_that_is_not_three_numbers_says_so(tmp_path):
+    """Before anything is built or written."""
     from mech import cli
-    for bed in ((256, 256), 256, "256x256"):
+    f = tmp_path / "case.py"
+    for bed in ("(256, 256)", "256", "'256x256'", "(256, 256, 256, 1)", "(256, 256, '250')", "(0, 256, 250)", "()"):
+        f.write_text(f"FIT = {{'bed': {bed}}}\ndef build(board): return {{}}\n")
         with pytest.raises(SystemExit, match="bed"):
-            cli.slice_printed(SimpleNamespace(FIT={"bed": bed}), {})
+            cli.load_script(f)
+    f.write_text("FIT = {'bed': (256, 256.0, 250)}\ndef build(board): return {}\n")
+    assert cli.load_script(f).FIT["bed"] == (256, 256.0, 250)

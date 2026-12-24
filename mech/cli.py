@@ -72,6 +72,10 @@ def load_script(path: Path):
         sys.path.remove(str(path.parent))
     if not hasattr(mod, "build"):
         raise SystemExit(f"{path}: needs a build(board) function")
+    bed = (getattr(mod, "FIT", None) or {}).get("bed")
+    if bed is not None and not (isinstance(bed, (tuple, list)) and len(bed) == 3
+                                and all(type(v) in (int, float) and v > 0 for v in bed)):
+        raise SystemExit(f"{path}: FIT['bed'] is the printer's (x, y, z) in mm, not {bed!r}")
     return mod
 
 
@@ -234,10 +238,7 @@ def slice_printed(mod, stls: dict) -> dict | None:
     opts = getattr(mod, "SLICE", {}) or {}
     common = {k: v for k, v in opts.items() if not isinstance(v, dict)}
     if bed := (getattr(mod, "FIT", None) or {}).get("bed"):   # the printer the fit check used, not slicer.ini's
-        try:
-            x, y, z = map(float, bed)
-        except (TypeError, ValueError):
-            raise SystemExit(f"FIT['bed'] is the printer's (x, y, z) in mm, not {bed!r}") from None
+        x, y, z = bed
         common = {"bed_shape": f"0x0,{x:g}x0,{x:g}x{y:g},0x{y:g}", "max_print_height": f"{z:g}", **common}
     try:
         slicer.ensure(log=lambda m: print(m, file=sys.stderr))
