@@ -145,3 +145,27 @@ def test_vertical_header_at_an_edge_is_not_a_port(tmp_path):
     assert sorted(x.ref for x in b.ports) == ["J1", "J9"]
     assert "J8" in b.top_access and "J9" not in b.top_access
     assert any(w.startswith("J8 ") and "mates from above" in w for w in b.warnings)
+
+
+def test_kiprjmod_model_found_from_a_relative_path(tmp_path, monkeypatch):
+    src = (FIXTURES / "tiny.kicad_pcb").read_text()
+    fp = '''	(footprint "x:TALL_PART"
+		(layer "F.Cu")
+		(at 103 104 0)
+		(property "Reference" "U9" (at 0 0) (layer "F.SilkS"))
+		(property "Value" "Tall" (at 0 0) (layer "F.Fab"))
+		(attr smd)
+		(fp_rect (start -1 -1) (end 1 1) (stroke (width 0.05) (type default)) (fill no) (layer "F.CrtYd"))
+		(model "${KIPRJMOD}/../lib/tall.wrl")
+	)
+'''
+    i = src.index("\t(footprint")
+    (tmp_path / "pcb").mkdir()
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "pcb" / "t.kicad_pcb").write_text(src[:i] + fp + src[i:])
+    # 0.1-inch VRML units: 3.0 units tall = 7.62 mm.
+    (tmp_path / "lib" / "tall.wrl").write_text("#VRML V2.0 utf8\npoint [ -0.3 -0.3 0, 0.3 0.3 3.0 ]\n")
+    monkeypatch.chdir(tmp_path)
+    b = read_board("pcb/t.kicad_pcb")
+    assert b.part("U9").height_from == "model"
+    assert b.part("U9").z == [1.6, 9.22]
