@@ -239,6 +239,11 @@ def test_boss_without_a_screw_hole_fails_screw(board):
     peg = cylinder(h.x, h.y, -4, board.thickness + 1, 2.0)  # a locating peg through the hole
     r = fit.check(board, {"base": base + peg, "lid": t.lid()})
     assert f"screw_{h.ref}" not in names_failing(r), fit.summary(r)
+    assert "board_clear" not in names_failing(r), fit.summary(r)   # it's in the hole, not the board
+    tight = cylinder(h.x, h.y, -4, board.thickness + 1, h.drill)  # as wide as the hole: it won't go in
+    assert "board_clear" in names_failing(fit.check(board, {"base": base + tight, "lid": t.lid()}))
+    fat = cylinder(h.x, h.y, -4, board.thickness + 1, h.drill + 1.0)  # wider than the hole: into the board
+    assert "board_clear" in names_failing(fit.check(board, {"base": base + fat, "lid": t.lid()}))
 
 
 def test_only_runs_the_named_checks(board):
@@ -251,6 +256,24 @@ def test_only_runs_the_named_checks(board):
 def test_screw_for_reads_the_drill():
     from mech.box import screw_for
     assert [screw_for(d) for d in (1.2, 2.2, 2.7, 3.2, 3.5, 4.3, 6.5)] == [1.6, 2.0, 2.5, 3.0, 3.0, 4.0, 6.0]
+    # A hole drilled at a screw's own size is for that screw (a 3.0 mm hole for M3), one under it isn't.
+    assert [screw_for(d) for d in (2.0, 2.5, 2.997, 3.0, 4.0)] == [2.0, 2.5, 3.0, 3.0, 4.0]
+    assert [screw_for(d) for d in (2.9, 2.4)] == [2.5, 2.0]
+
+
+def test_a_3mm_hole_gets_an_m3_case(board):
+    """An M3 screw goes through the base from below and bites the lid's post."""
+    import copy
+    from mech.fits import FITS
+    b = copy.deepcopy(board)
+    for h in b.holes:
+        h.drill, h.pad = 3.0, 0.0
+    t = Tray(b)
+    assert all(t.pilot(h) == FITS["pilot_d"] for h in b.holes)
+    base, lid = t.screws_from_below(t.base(), t.lid())
+    for h in b.holes:
+        screw = cylinder(h.x, h.y, t.z_bottom - 1, 0.0, 3.0)
+        assert fit._overlap(base, screw) < fit.EPS
 
 
 def test_pilot_follows_the_holes_screw(board):
@@ -355,3 +378,36 @@ def test_top_access_of_a_bottom_part_looks_down(board):
     base -= cylinder(10.0, 10.0, t.z_bottom - 1, -0.5, 2.0)
     under = {x["ref"]: x["under"] for x in fit.check(b, {"base": base, "lid": lid})["top_access"]}
     assert under["LED9"] == []
+
+
+def test_round_port_past_the_case_checks(board):
+    """A round port (an SMA) whose face is out past the case's walls: its
+    column starts beyond the case, so it passes instead of crashing."""
+    import copy
+    from dataclasses import replace
+    b = copy.deepcopy(board)
+    t = Tray(b)
+    far = max(abs(v) for v in t.outer) + 5.0   # past every side of the case
+    b.ports = [replace(p, kind="sma", plane=far, edge="N", face=[20.0, 26.0, 1.6, 7.6]) for p in b.ports[:1]]
+    r = fit.check(b, {"base": t.base(), "lid": t.lid()}, only={f"port_{b.ports[0].ref}"})
+    c = [x for x in r["checks"] if x["name"] == f"port_{b.ports[0].ref}"][0]
+    assert c["ok"], c
+
+
+def test_top_access_part_taller_than_the_case(board):
+    """A part reached from above (or below, on the board's bottom) that stands
+    well out of the case has nothing over it: no crash, and open."""
+    import copy
+    b = copy.deepcopy(board)
+    t = Tray(b)
+    base, lid = t.base(), t.lid()
+    top = lid.bounding_box().max.Z
+    ref = b.top_access[0]
+    p = b.part(ref)
+    p.z = [b.thickness, top + 5.0]
+    u = copy.deepcopy(p)
+    u.ref, u.side, u.z = "LED9", "bottom", [t.z_bottom - 5.0, 0.0]
+    b.parts.append(u)
+    b.top_access = [ref, "LED9"]
+    r = fit.check(b, {"base": base, "lid": lid})
+    assert {x["ref"]: x["under"] for x in r["top_access"]} == {ref: [], "LED9": []}

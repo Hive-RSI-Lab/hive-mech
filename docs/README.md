@@ -22,7 +22,8 @@ check would install OCP again. After a change to `requirements.lock`, a
 warden runs `bin/mech publish /hive/tools` (the tools folder is read-only
 to agents) so the shared copy pins the new lock; until then everyone
 falls back to their own venv. Nothing gets installed outside your HOME,
-and KiCad isn't needed: mech reads the `.kicad_pcb` file itself.
+and KiCad isn't needed: mech reads the `.kicad_pcb` file itself, files
+saved by KiCad 4 and 5 included.
 
 ## 1. Read the board: `mech board`
 
@@ -124,7 +125,8 @@ yourself counts as added when its footprint starts with `enclosure:`
 Return the parts **assembled**, in the board's frame; `mech build` turns
 them for printing. `Tray` is one way to build the box: two parts, the board
 screwed to bosses (pilot 2.5 mm for an M3 self-tapper in PETG, 4.0 for a
-heat-set insert), walls that follow the board's outline, and a lid with a
+heat-set insert; the screw is the largest that isn't wider than the board's
+hole, so a 3.0 mm hole takes an M3), walls that follow the board's outline, and a lid with a
 locating lip that steps round tall parts.
 `t.screws_from_below(base, lid)` swaps the self-tapper bosses for screws up
 through the base and the board into pillars hanging from the lid, so four
@@ -185,7 +187,7 @@ alone. The checks:
 
 | check | what it means |
 |---|---|
-| board_clear | the board slab touches nothing |
+| board_clear | the board slab touches nothing; a peg may stand in a mounting hole that is wider than it |
 | board_gap | nothing comes within 0.1 mm of the board's edge (`FIT = {"min_gap": ...}`): a wall that only touches it passes board_clear, but a printed box won't take the board |
 | parts_apart | base, lid and buttons don't overlap as assembled |
 | lid_covers | from above, the lid's outline and the base's wall tops cover the base's whole plan: no strip left open over the cavity (holes cut into the lid don't count, nor a fit gap under 1 mm round a lid that drops inside the walls). Only with a `base` and a `lid` part; `FIT = {"lid": ..., "base": ...}` names others |
@@ -194,7 +196,7 @@ alone. The checks:
 | port_<ref> | the plug's opening is clear straight out through the wall, and the face isn't recessed deeper than the plug can reach |
 | hole_<ref> | the board is held under each mounting hole |
 | screw_<ref> | a screw can go through each mounting hole: the axis under the board is open 2 mm down (a pilot or clearance hole), or a peg fills the hole |
-| bed_<part> | the part as printed fits the bed (default 220 x 220 x 250 mm; `FIT = {"bed": (...)}`) |
+| bed_<part> | the part as printed fits the bed (default 220 x 220 x 250 mm, a common small printer; give the customer's own with `FIT = {"bed": (256, 256, 256)}`) |
 | overhang_<part> | turned as it prints (`PRINT`), no downward surface is steeper than 45 degrees from upright. A teardrop's 45-degree point passes; a horizontal round hole up to 7 mm across doesn't count |
 | bridge_<part> | turned as it prints, every flat downward face (a port's top, a flange's underside) has wall going down from its edges: across a gap at most 15 mm (`max_bridge`), held from one side at most 1 mm out (`max_ledge`), and never from no side (it would start in mid-air) |
 | wall_<part> | cut across every mm of height, no wall, rib or lip is thinner than two nozzle widths (0.8 mm for a 0.4 nozzle) |
@@ -234,7 +236,8 @@ leaves a sliver the `wall_` check fails, so thicken the plate there.
 
 The settings are `mech/slicer.ini`: the receiver's own (PETG, 0.4 mm nozzle,
 0.2 mm layers, 4 perimeters, 20 % gyroid, auto support at 45 degrees) on an
-MK4-sized machine's speeds and limits. An enclosure changes them with
+MK4-sized machine's speeds and limits, on the bed `FIT` names if it names
+one. An enclosure changes them with
 PrusaSlicer's own option names, for every part or one:
 
 ```python

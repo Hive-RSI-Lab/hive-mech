@@ -5,7 +5,8 @@
 
 Each check is a name, ok, and what it measured; `ok` is all of them.
 
-- board_clear: the board's outline slab touches no part of the enclosure.
+- board_clear: the board's outline slab touches no part of the enclosure
+  (a locating peg inside a mounting hole is fine).
 - board_gap: the board drops in: nothing of the enclosure within min_gap
   (default 0.1 mm) of its outline's edge, through its thickness. A wall
   that only touches the board passes board_clear but won't take a printed
@@ -81,8 +82,14 @@ def _overlap(a, b) -> float:
         return 0.0
 
 
-def board_solid(board: Board) -> Part:
-    return extrude(Polygon(*[tuple(p) for p in board.outline], align=None), amount=board.thickness)
+def board_solid(board: Board, holes: bool = False) -> Part:
+    """The board's outline slab; with holes, its mounting holes cut
+    through it, 0.05 mm a side small: a peg in one is no clash, unless it is
+    as wide as the hole and wouldn't go in."""
+    slab = extrude(Polygon(*[tuple(p) for p in board.outline], align=None), amount=board.thickness)
+    for h in board.holes if holes else ():
+        slab -= cylinder(h.x, h.y, -1.0, board.thickness + 1.0, h.drill - 0.1)
+    return slab
 
 
 def board_ring(board: Board, gap: float) -> Part:
@@ -217,7 +224,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     outer = whole.bounding_box()
 
     if w("board_clear"):
-        ov = sum(_overlap(board_solid(board), e) for e in enc)
+        ov = sum(_overlap(board_solid(board, holes=True), e) for e in enc)
         add("board_clear", ov < EPS, overlap_mm3=round(ov, 3))
 
     if w("board_gap"):
@@ -272,6 +279,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
             else (max_recess if max_recess is not None else port.max_recess())
         far = 1.0 + max(abs(outer.min.X), abs(outer.max.X), abs(outer.min.Y), abs(outer.max.Y))
         p = port.plane
+        far = max(far, abs(p) + 1.0)   # a connector that sticks out past the case
         # The column straight out from the face, 0.05 mm in from each side.
         s = 0.05
         if port.kind in ROUND:   # the plug is round: a cylinder, so a round hole passes
@@ -350,9 +358,10 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     for ref in board.top_access if only is None else []:
         p = board.part(ref)
         cx, cy = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
-        # what's in front of it: above a top part, below a bottom one (seen through the floor)
-        col = cylinder(cx, cy, p.z[1] + 0.01, outer.max.Z + 1, 1.0) if p.side != "bottom" else \
-            cylinder(cx, cy, outer.min.Z - 1, p.z[0] - 0.01, 1.0)
+        # what's in front of it: above a top part, below a bottom one (seen
+        # through the floor); 1 mm on, even for a part that stands out of the case
+        col = cylinder(cx, cy, p.z[1] + 0.01, max(outer.max.Z, p.z[1]) + 1, 1.0) if p.side != "bottom" else \
+            cylinder(cx, cy, min(outer.min.Z, p.z[0]) - 1, p.z[0] - 0.01, 1.0)
         over = [n for n, e in parts.items() if _overlap(col, e) >= EPS]
         top.append({"ref": ref, "open_above": not over, "under": over})
 

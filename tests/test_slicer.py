@@ -113,6 +113,20 @@ def test_build_passes_slice_options_per_part(stls):
     assert "| table |" in md and "| all |" in md
 
 
+def test_build_slices_on_the_bed_of_the_fit_check(monkeypatch):
+    """FIT's bed is the customer's printer: a part the check passes on it isn't too big for the slicer."""
+    from mech.cli import slice_printed
+    got = []
+    monkeypatch.setattr(slicer, "ensure", lambda **k: None)
+    monkeypatch.setattr(slicer, "slice_parts", lambda stls, opts=None, **k: got.append(opts) or {n: {} for n in stls})
+    slice_printed(types.SimpleNamespace(FIT={"bed": (256.0, 256.0, 250.0)}), {"base": "base.stl"})
+    assert got.pop() == {"bed_shape": "0x0,256x0,256x256,0x256", "max_print_height": "250"}
+    slice_printed(types.SimpleNamespace(FIT={"min_gap": 0.1}), {"base": "base.stl"})
+    assert got.pop() == {}
+    slice_printed(types.SimpleNamespace(FIT={"bed": (256, 256, 250)}, SLICE={"max_print_height": 200}), {"base": "base.stl"})
+    assert got.pop()["max_print_height"] == 200
+
+
 def test_profile_overrides_in_place():
     text = slicer.profile({"perimeters": 3, "support_material": False, "ironing": 1})
     keys = [ln.partition("=")[0].strip() for ln in text.splitlines() if "=" in ln and not ln.startswith("#")]
@@ -134,3 +148,15 @@ def test_find_falls_back_to_the_shared_environment(tmp_path, monkeypatch):
     own.parent.mkdir(parents=True)
     own.write_text("#!/bin/sh\n")
     assert slicer.find() == own
+
+
+def test_a_bed_that_is_not_three_numbers_says_so(tmp_path):
+    """Before anything is built or written."""
+    from mech import cli
+    f = tmp_path / "case.py"
+    for bed in ("(256, 256)", "256", "'256x256'", "(256, 256, 256, 1)", "(256, 256, '250')", "(0, 256, 250)", "()"):
+        f.write_text(f"FIT = {{'bed': {bed}}}\ndef build(board): return {{}}\n")
+        with pytest.raises(SystemExit, match="bed"):
+            cli.load_script(f)
+    f.write_text("FIT = {'bed': (256, 256.0, 250)}\ndef build(board): return {}\n")
+    assert cli.load_script(f).FIT["bed"] == (256, 256.0, 250)
