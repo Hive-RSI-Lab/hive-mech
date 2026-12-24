@@ -356,9 +356,10 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     for ref in board.top_access if only is None else []:
         p = board.part(ref)
         cx, cy = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
-        # what's in front of it: above a top part, below a bottom one (seen through the floor)
-        col = cylinder(cx, cy, p.z[1] + 0.01, outer.max.Z + 1, 1.0) if p.side != "bottom" else \
-            cylinder(cx, cy, outer.min.Z - 1, p.z[0] - 0.01, 1.0)
+        # what's in front of it: above a top part, below a bottom one (seen
+        # through the floor); 1 mm on, even for a part that stands out of the case
+        col = cylinder(cx, cy, p.z[1] + 0.01, max(outer.max.Z, p.z[1]) + 1, 1.0) if p.side != "bottom" else \
+            cylinder(cx, cy, min(outer.min.Z, p.z[0]) - 1, p.z[0] - 0.01, 1.0)
         over = [n for n, e in parts.items() if _overlap(col, e) >= EPS]
         top.append({"ref": ref, "open_above": not over, "under": over})
 

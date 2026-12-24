@@ -1,11 +1,12 @@
 """mech.kicad on a small hand-written board and on the Lite example's board.json."""
 import json
+import math
 
 import pytest
 
 from conftest import FIXTURES, ROOT
 from mech import sexpr
-from mech.kicad import Board, _arc_points, _rot, load, read_board
+from mech.kicad import Board, _arc_from_angle, _arc_points, _area, _rot, load, read_board
 
 
 def test_sexpr_reads_numbers_strings_and_nesting():
@@ -169,3 +170,47 @@ def test_kiprjmod_model_found_from_a_relative_path(tmp_path, monkeypatch):
     b = read_board("pcb/t.kicad_pcb")
     assert b.part("U9").height_from == "model"
     assert b.part("U9").z == [1.6, 9.22]
+
+
+def test_a_kicad5_file_reads_like_kicads_own_upgrade_of_it():
+    """KiCad 4 and 5 call a footprint `module` and store an arc as its centre,
+    one end and an angle. kicad5_upgraded.kicad_pcb is what `kicad-cli pcb
+    upgrade` (KiCad 10) made of kicad5.kicad_pcb, so both are one board."""
+    old, new = (read_board(FIXTURES / f"{n}.kicad_pcb") for n in ("kicad5", "kicad5_upgraded"))
+    assert old.size == new.size == [40.0, 30.0] and old.thickness == new.thickness == 1.2
+    assert old.kicad_origin == pytest.approx(new.kicad_origin)
+    assert not old.warnings or all("Edge.Cuts" not in w for w in old.warnings)
+    a, b = abs(_area(old.outline)), abs(_area(new.outline))
+    assert a == pytest.approx(b, abs=0.5)
+    # A half round notch, 4 mm in radius, on the W edge; the four corners rounded by 4 mm.
+    assert b == pytest.approx(40 * 30 - math.pi * 8 - (4 - math.pi) * 16, abs=1.0)
+    assert [(h.ref, h.x, h.y, h.drill) for h in old.holes] == [(h.ref, h.x, h.y, h.drill) for h in new.holes] == \
+        [("H1", 5.0, 25.0, 3.2)]
+    n = {p.ref: p for p in new.parts}
+    assert sorted(p.ref for p in old.parts) == sorted(n) == ["C1", "U1"]
+    for p in old.parts:
+        q = n[p.ref]
+        assert p.bbox == pytest.approx(q.bbox, abs=0.01) and p.z == q.z
+        assert (p.side, p.tht, p.under, p.rot, p.value) == (q.side, q.tht, q.under, q.rot, q.value)
+
+
+def test_old_arcs_turn_the_way_the_angle_says():
+    assert _arc_from_angle((0, 0), (0, -3), 90)[2] == pytest.approx((3, 0))      # clockwise on screen (Y down)
+    assert _arc_from_angle((0, 0), (0, -3), -90)[2] == pytest.approx((-3, 0))
+    start, mid, end = _arc_from_angle((0, 0), (0, -3), 270)
+    assert mid == pytest.approx((3 / 2 ** .5, 3 / 2 ** .5)) and end == pytest.approx((-3, 0))
+
+
+def test_an_old_model_offset_is_in_inches(tmp_path):
+    src = (FIXTURES / "kicad5.kicad_pcb").read_text()
+    m = """    (model ${KIPRJMOD}/can.wrl
+      (at (xyz 0 0 0.1))
+      (scale (xyz 1 1 1))
+      (rotate (xyz 0 0 0))
+    )
+"""
+    i = src.index("  )\n\n  (module Test:Flat")
+    (tmp_path / "b.kicad_pcb").write_text(src[:i] + m + src[i:])
+    (tmp_path / "can.wrl").write_text("#VRML V2.0 utf8\npoint [ -0.3 -0.3 0, 0.3 0.3 3.0 ]\n")   # 7.62 mm tall
+    b = read_board(tmp_path / "b.kicad_pcb")
+    assert b.part("C1").height_from == "model" and b.part("C1").z[1] == pytest.approx(1.2 + 7.62 + 2.54, abs=0.01)

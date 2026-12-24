@@ -36,10 +36,11 @@ SCREWS = (1.6, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0)
 
 
 def screw_for(drill: float) -> float:
-    """The metric screw a mounting hole of this drill takes: the largest
-    size at least 0.1 under it (3.2 -> M3, 2.2 -> M2, 2.7 -> M2.5,
-    4.3 -> M4). A hole too small for M1.6 gets M1.6."""
-    fit = [m for m in SCREWS if m + 0.1 <= drill + 1e-9]
+    """The metric screw a mounting hole of this drill takes: the largest size
+    that isn't wider than it (3.2 -> M3, 2.2 -> M2, 2.7 -> M2.5, 4.3 -> M4;
+    a 3.0 hole is for M3 too: a real M3 thread is a little under 3.0). A hole
+    too small for M1.6 gets M1.6."""
+    fit = [m for m in SCREWS if m <= drill + 1e-9]
     return fit[-1] if fit else SCREWS[0]
 
 

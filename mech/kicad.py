@@ -3,7 +3,8 @@
     board = read_board("boards/lite/kicad/lite-main.kicad_pcb")
     board.to_json()
 
-What it reads, all from the .kicad_pcb itself (no KiCad needed):
+What it reads, all from the .kicad_pcb itself (no KiCad needed; files from
+KiCad 4 and 5, with their `module`s and centre-and-angle arcs, too):
 
 - outline: the Edge.Cuts loops; the largest is the board, the rest cutouts.
 - holes: mounting holes (MountingHole footprints, or an H/MH reference with
@@ -316,6 +317,26 @@ def _arc_points(start, mid, end, step_deg=10.0) -> list[tuple[float, float]]:
     return [(ux + r * math.cos(a1 + sweep * i / n), uy + r * math.sin(a1 + sweep * i / n)) for i in range(n + 1)]
 
 
+def _arc_from_angle(centre, start, deg) -> tuple[tuple, tuple, tuple]:
+    """(start, mid, end) of an arc given as KiCad 4 and 5 store it: its
+    centre, one end, and the degrees it turns (clockwise on screen, Y down)."""
+    dx, dy = start[0] - centre[0], start[1] - centre[1]
+
+    def at(a):
+        c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+        return centre[0] + dx * c - dy * s, centre[1] + dx * s + dy * c
+    return tuple(start), at(deg / 2), at(deg)
+
+
+def _arc_ends(g) -> tuple[tuple, tuple, tuple]:
+    """(start, mid, end) of a gr_arc or fp_arc, whichever way its file stores
+    it. Up to KiCad 5 `start` is the centre, `end` the arc's start, and there
+    is an `angle` in place of a `mid`."""
+    if find(g, "mid") is None and find(g, "angle") is not None:
+        return _arc_from_angle(_xy(g, "start"), _xy(g, "end"), value(g, "angle"))
+    return _xy(g, "start"), _xy(g, "mid"), _xy(g, "end")
+
+
 def _circle_points(cx, cy, r, n=48):
     return [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
 
@@ -341,7 +362,7 @@ def _edge_segments(root) -> tuple[list[list[tuple]], list[list[tuple]]]:
         if h == "gr_line":
             chains.append([_xy(g, "start"), _xy(g, "end")])
         elif h == "gr_arc":
-            chains.append(_arc_points(_xy(g, "start"), _xy(g, "mid"), _xy(g, "end")))
+            chains.append(_arc_points(*_arc_ends(g)))
         elif h == "gr_curve":
             pts = [(p[1], p[2]) for p in find_all(find(g, "pts"), "xy")]
             chains.append([pts[0], pts[-1]])
@@ -520,6 +541,8 @@ def _model_z(fp, pcb_dir: Path) -> tuple[float, float, str] | None:
             c = find(c, "xyz") if c is not None else None
             return (c[1], c[2], c[3]) if c is not None else default
         sc, rt, of = xyz("scale", (1, 1, 1)), xyz("rotate", (0, 0, 0)), xyz("offset", (0, 0, 0))
+        if find(m, "offset") is None and find(m, "at") is not None:   # KiCad 5 and older: `at`, in inches
+            of = tuple(v * 25.4 for v in xyz("at", (0, 0, 0)))
         zs = []
         for cx in (bb[0], bb[3]):
             for cy in (bb[1], bb[4]):
@@ -598,7 +621,7 @@ def read_board(path: str | os.PathLike, edge_tol: float = EDGE_TOL, heights: dic
     # Absolute: ${KIPRJMOD} expands to this folder, and a relative one would
     # be joined to itself again in _resolve_model, losing every project model.
     pcb_dir = path.resolve().parent
-    for fp in find_all(root, "footprint"):
+    for fp in [n for n in root[1:] if head(n) in ("footprint", "module")]:   # KiCad 4 and 5: module
         lib = str(fp[1])
         at = find(fp, "at")
         fx, fy, frot = at[1], at[2], (at[3] if len(at) > 3 and isinstance(at[3], float) else 0.0)
@@ -617,6 +640,8 @@ def read_board(path: str | os.PathLike, edge_tol: float = EDGE_TOL, heights: dic
                     val = str(t[2])
         attr = find(fp, "attr")
         tht = attr is not None and "through_hole" in attr[1:]
+        if head(fp) == "module":   # no such attribute yet: neither smd nor virtual, and a plated hole
+            tht = attr is None and any(len(p) > 2 and p[2] == "thru_hole" for p in find_all(fp, "pad"))
         name = lib.split(":", 1)[-1]
 
         # Mounting holes.
@@ -646,8 +671,10 @@ def read_board(path: str | os.PathLike, edge_tol: float = EDGE_TOL, heights: dic
                     continue
                 if value(g, "layer") not in layer_set:
                     continue
-                if h in ("fp_line", "fp_rect", "fp_arc"):
-                    for k in ("start", "end", "mid"):
+                if h == "fp_arc":
+                    pts += [q for q in _arc_ends(g) if q]
+                elif h in ("fp_line", "fp_rect"):
+                    for k in ("start", "end"):
                         if (q := _xy(g, k)):
                             pts.append(q)
                     if h == "fp_rect":
