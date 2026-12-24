@@ -277,6 +277,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
             else (max_recess if max_recess is not None else port.max_recess())
         far = 1.0 + max(abs(outer.min.X), abs(outer.max.X), abs(outer.min.Y), abs(outer.max.Y))
         p = port.plane
+        far = max(far, abs(p) + 1.0)   # a connector that sticks out past the case
         # The column straight out from the face, 0.05 mm in from each side.
         s = 0.05
         if port.kind in ROUND:   # the plug is round: a cylinder, so a round hole passes

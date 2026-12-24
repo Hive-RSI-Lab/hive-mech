@@ -358,3 +358,17 @@ def test_top_access_of_a_bottom_part_looks_down(board):
     base -= cylinder(10.0, 10.0, t.z_bottom - 1, -0.5, 2.0)
     under = {x["ref"]: x["under"] for x in fit.check(b, {"base": base, "lid": lid})["top_access"]}
     assert under["LED9"] == []
+
+
+def test_round_port_past_the_case_checks(board):
+    """A round port (an SMA) whose face is out past the case's walls: its
+    column starts beyond the case, so it passes instead of crashing."""
+    import copy
+    from dataclasses import replace
+    b = copy.deepcopy(board)
+    t = Tray(b)
+    far = max(abs(v) for v in t.outer) + 5.0   # past every side of the case
+    b.ports = [replace(p, kind="sma", plane=far, edge="N", face=[20.0, 26.0, 1.6, 7.6]) for p in b.ports[:1]]
+    r = fit.check(b, {"base": t.base(), "lid": t.lid()}, only={f"port_{b.ports[0].ref}"})
+    c = [x for x in r["checks"] if x["name"] == f"port_{b.ports[0].ref}"][0]
+    assert c["ok"], c
