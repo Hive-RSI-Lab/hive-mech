@@ -148,3 +148,11 @@ def test_find_falls_back_to_the_shared_environment(tmp_path, monkeypatch):
     own.parent.mkdir(parents=True)
     own.write_text("#!/bin/sh\n")
     assert slicer.find() == own
+
+
+def test_a_bed_that_is_not_three_numbers_says_so():
+    from types import SimpleNamespace
+    from mech import cli
+    for bed in ((256, 256), 256, "256x256"):
+        with pytest.raises(SystemExit, match="bed"):
+            cli.slice_printed(SimpleNamespace(FIT={"bed": bed}), {})

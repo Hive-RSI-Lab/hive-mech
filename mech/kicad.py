@@ -54,7 +54,7 @@ _TOP_FP = re.compile(r"\bsw[-_]|switch|button|tact|led|encoder|irm|ir[-_]?recv|d
 _PIN_FP = re.compile(r"pin[-_]?header|pin[-_]?socket|pin[-_]?strip|\bhdr|header|\bidc", re.I)
 _UPRIGHT_FP = re.compile(r"vertical|top[-_]?entry|(?:^|[-_])V(?=[-_]|$)", re.I)
 _SIDEWAYS_FP = re.compile(r"horizontal|right[-_ ]?angle|angled|(?:^|[-_])(?:RA|H|R)(?=[-_]|$)", re.I)
-_HOLE_FP = re.compile(r"mountinghole", re.I)
+_HOLE_FP = re.compile(r"mounting[-_ ]?hole", re.I)
 _HOLE_REF = re.compile(r"^(H|MH)\d", re.I)
 _H_HINT = re.compile(r"(?:^|[-_])H(\d+(?:\.\d+)?)(?=[-_.]|$)")
 
@@ -423,7 +423,7 @@ def _resolve_model(path: str, pcb_dir: Path) -> Path | None:
         v = os.environ.get(name)
         if v:
             return v
-        if re.match(r"KICAD\d*_3DMODEL_DIR", name):
+        if re.match(r"KICAD\d*_3DMODEL_DIR|KISYS3DMOD$", name):   # KISYS3DMOD: KiCad 5 and older
             d = kicad_3dmodels()
             if d:
                 return str(d)
@@ -620,7 +620,7 @@ def read_board(path: str | os.PathLike, edge_tol: float = EDGE_TOL, heights: dic
     holes, parts, ports, top_access = [], [], [], []
     # Absolute: ${KIPRJMOD} expands to this folder, and a relative one would
     # be joined to itself again in _resolve_model, losing every project model.
-    pcb_dir = path.resolve().parent
+    pcb_dir = path.absolute().parent   # not resolve(): the models lie beside a linked file, too
     for fp in [n for n in root[1:] if head(n) in ("footprint", "module")]:   # KiCad 4 and 5: module
         lib = str(fp[1])
         at = find(fp, "at")

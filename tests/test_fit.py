@@ -240,6 +240,8 @@ def test_boss_without_a_screw_hole_fails_screw(board):
     r = fit.check(board, {"base": base + peg, "lid": t.lid()})
     assert f"screw_{h.ref}" not in names_failing(r), fit.summary(r)
     assert "board_clear" not in names_failing(r), fit.summary(r)   # it's in the hole, not the board
+    tight = cylinder(h.x, h.y, -4, board.thickness + 1, h.drill)  # as wide as the hole: it won't go in
+    assert "board_clear" in names_failing(fit.check(board, {"base": base + tight, "lid": t.lid()}))
     fat = cylinder(h.x, h.y, -4, board.thickness + 1, h.drill + 1.0)  # wider than the hole: into the board
     assert "board_clear" in names_failing(fit.check(board, {"base": base + fat, "lid": t.lid()}))
 
@@ -255,7 +257,7 @@ def test_screw_for_reads_the_drill():
     from mech.box import screw_for
     assert [screw_for(d) for d in (1.2, 2.2, 2.7, 3.2, 3.5, 4.3, 6.5)] == [1.6, 2.0, 2.5, 3.0, 3.0, 4.0, 6.0]
     # A hole drilled at a screw's own size is for that screw (a 3.0 mm hole for M3), one under it isn't.
-    assert [screw_for(d) for d in (2.0, 2.5, 3.0, 4.0)] == [2.0, 2.5, 3.0, 4.0]
+    assert [screw_for(d) for d in (2.0, 2.5, 2.997, 3.0, 4.0)] == [2.0, 2.5, 3.0, 3.0, 4.0]
     assert [screw_for(d) for d in (2.9, 2.4)] == [2.5, 2.0]
 
 

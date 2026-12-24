@@ -40,7 +40,7 @@ def screw_for(drill: float) -> float:
     that isn't wider than it (3.2 -> M3, 2.2 -> M2, 2.7 -> M2.5, 4.3 -> M4;
     a 3.0 hole is for M3 too: a real M3 thread is a little under 3.0). A hole
     too small for M1.6 gets M1.6."""
-    fit = [m for m in SCREWS if m <= drill + 1e-9]
+    fit = [m for m in SCREWS if m <= drill + 0.01]   # 118 mil is 2.997
     return fit[-1] if fit else SCREWS[0]
 
 

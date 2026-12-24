@@ -214,3 +214,28 @@ def test_an_old_model_offset_is_in_inches(tmp_path):
     (tmp_path / "can.wrl").write_text("#VRML V2.0 utf8\npoint [ -0.3 -0.3 0, 0.3 0.3 3.0 ]\n")   # 7.62 mm tall
     b = read_board(tmp_path / "b.kicad_pcb")
     assert b.part("C1").height_from == "model" and b.part("C1").z[1] == pytest.approx(1.2 + 7.62 + 2.54, abs=0.01)
+
+
+def test_old_model_variable_and_spaced_hole_names(tmp_path, monkeypatch):
+    """KiCad 5 called its model folder KISYS3DMOD; a hole's footprint may be called RPi_Hat_Mounting_Hole."""
+    from mech import kicad
+    monkeypatch.delenv("KISYS3DMOD", raising=False)
+    monkeypatch.setattr(kicad, "kicad_3dmodels", lambda: tmp_path)
+    (tmp_path / "a.step").write_text("x")
+    assert kicad._resolve_model("${KISYS3DMOD}/a.step", tmp_path) == tmp_path / "a.step"
+    assert all(kicad._HOLE_FP.search(n) for n in ("MountingHole:MountingHole_3.2mm", "x:RPi_Hat_Mounting_Hole", "Mounting-hole"))
+
+
+def test_a_linked_boards_models_lie_beside_the_link(tmp_path, monkeypatch):
+    from mech import kicad
+    for d in ("real", "link"):
+        (tmp_path / d).mkdir()
+    src = (FIXTURES / "tiny.kicad_pcb").read_text().rstrip()
+    assert src.endswith(")")
+    fp = '(footprint "x:U" (layer "F.Cu") (at 5 5) (property "Reference" "U77" (at 0 0)) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")) (model "${KIPRJMOD}/a.step"))'
+    (tmp_path / "real/t.kicad_pcb").write_text(src[:-1] + fp + ")")
+    (tmp_path / "link/t.kicad_pcb").symlink_to(tmp_path / "real/t.kicad_pcb")
+    seen = set()
+    monkeypatch.setattr(kicad, "_resolve_model", lambda p, d: seen.add(d))
+    kicad.read_board(tmp_path / "link/t.kicad_pcb")
+    assert seen == {tmp_path / "link"}

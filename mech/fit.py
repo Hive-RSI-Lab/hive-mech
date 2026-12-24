@@ -83,10 +83,12 @@ def _overlap(a, b) -> float:
 
 
 def board_solid(board: Board, holes: bool = False) -> Part:
-    """The board's outline slab; with holes, its mounting holes cut through it (a peg in one is no clash)."""
+    """The board's outline slab; with holes, its mounting holes cut
+    through it, 0.05 mm a side small: a peg in one is no clash, unless it is
+    as wide as the hole and wouldn't go in."""
     slab = extrude(Polygon(*[tuple(p) for p in board.outline], align=None), amount=board.thickness)
     for h in board.holes if holes else ():
-        slab -= cylinder(h.x, h.y, -1.0, board.thickness + 1.0, h.drill)
+        slab -= cylinder(h.x, h.y, -1.0, board.thickness + 1.0, h.drill - 0.1)
     return slab
 
 

@@ -234,7 +234,10 @@ def slice_printed(mod, stls: dict) -> dict | None:
     opts = getattr(mod, "SLICE", {}) or {}
     common = {k: v for k, v in opts.items() if not isinstance(v, dict)}
     if bed := (getattr(mod, "FIT", None) or {}).get("bed"):   # the printer the fit check used, not slicer.ini's
-        x, y, z = bed
+        try:
+            x, y, z = map(float, bed)
+        except (TypeError, ValueError):
+            raise SystemExit(f"FIT['bed'] is the printer's (x, y, z) in mm, not {bed!r}") from None
         common = {"bed_shape": f"0x0,{x:g}x0,{x:g}x{y:g},0x{y:g}", "max_print_height": f"{z:g}", **common}
     try:
         slicer.ensure(log=lambda m: print(m, file=sys.stderr))
