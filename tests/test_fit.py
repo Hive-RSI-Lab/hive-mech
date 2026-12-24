@@ -580,7 +580,7 @@ def test_every_skip_is_listed_with_its_reason(board):
 
 
 def test_what_counts_as_a_switch():
-    from mech.kicad import Part, is_switch, plugs_from_above
+    from mech.kicad import Part, is_encoder, is_switch, plugs_from_above
 
     def part(ref, fp):
         return Part(ref, "", fp, "top", 0, 0, 0, [0, 0, 6, 6], [1.6, 5], "table", False)
@@ -590,6 +590,9 @@ def test_what_counts_as_a_switch():
     for ref, fp in (("LED1", "aiee:LED-SMD_L1.6"), ("U9", "aiee:OPTO-TH_IRM-3638T"), ("RV1", "x:Potentiometer_3296"),
                     ("DS1", "x:OLED_128x64"), ("TP1", "x:Contact_Pad"), ("LCD1", "x:LCD_1602")):
         assert not is_switch(part(ref, fp)), fp
+    for fp in ("aiee:SW-TH_EC11E1820402", "Rotary_Encoder:RotaryEncoder_Alps_EC11E", "x:EC11"):
+        assert is_encoder(part("SW1", fp)), fp
+    assert not is_encoder(part("SW1", "aiee:SW-SMD_4P-L5.1-W5.1"))
     assert not plugs_from_above(part("LED1", "LED_THT:LED_D5.0mm_Vertical"))
     assert plugs_from_above(part("J1", "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"))
     assert not plugs_from_above(part("JP1", "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"))  # a jumper
