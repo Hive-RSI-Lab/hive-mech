@@ -305,7 +305,21 @@ def _rot(x: float, y: float, deg: float) -> tuple[float, float]:
     return x * c + y * s, -x * s + y * c
 
 
+def _full_circle(start, mid, end, tol=1e-5) -> tuple[float, float, float] | None:
+    """(x, y, radius) of an arc that turns all the way round: its ends meet
+    and its middle is straight across. None for any other arc."""
+    if start is None or mid is None or end is None:
+        return None
+    across = math.dist(start, mid)
+    if math.dist(start, end) > tol or across <= 10 * tol:
+        return None
+    return (start[0] + mid[0]) / 2, (start[1] + mid[1]) / 2, across / 2
+
+
 def _arc_points(start, mid, end, step_deg=10.0) -> list[tuple[float, float]]:
+    if (full := _full_circle(start, mid, end)):
+        pts = _circle_points(*full)
+        return pts + pts[:1]
     (x1, y1), (x2, y2), (x3, y3) = start, mid, end
     d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
     if abs(d) < 1e-12:
@@ -328,7 +342,9 @@ def _arc_points(start, mid, end, step_deg=10.0) -> list[tuple[float, float]]:
 
 def _arc_from_angle(centre, start, deg) -> tuple[tuple, tuple, tuple]:
     """(start, mid, end) of an arc given as KiCad 4 and 5 store it: its
-    centre, one end, and the degrees it turns (clockwise on screen, Y down)."""
+    centre, one end, and the degrees it turns (clockwise on screen, Y down);
+    360 is a whole circle, and nothing turns further."""
+    deg = max(-360.0, min(360.0, deg))
     dx, dy = start[0] - centre[0], start[1] - centre[1]
 
     def at(a):
@@ -388,8 +404,11 @@ def _edge_segments(root) -> tuple[list[list[tuple]], list[list[tuple]]]:
 
 def _join(chains, tol=0.02) -> tuple[list[list[tuple]], int]:
     """Chains joined end to end into closed loops; also how many stayed open."""
-    left = [list(c) for c in chains]
-    loops, open_ = [], 0
+    # A chain that is closed as drawn is a loop already: a line that ends on
+    # it must not take it in.
+    loops = [list(c[:-1]) for c in chains if len(c) > 3 and c[0] == c[-1]]
+    left = [list(c) for c in chains if not (len(c) > 3 and c[0] == c[-1])]
+    open_ = 0
 
     def near(a, b):
         return abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol
@@ -740,7 +759,12 @@ def read_board(path: str | os.PathLike, edge_tol: float = EDGE_TOL, heights: dic
                 if value(g, "layer") not in layer_set:
                     continue
                 if h == "fp_arc":
-                    pts += [q for q in _arc_ends(g) if q]
+                    ends = _arc_ends(g)
+                    if (full := _full_circle(*ends)):
+                        x, y, r = full
+                        pts += [(x - r, y - r), (x + r, y + r)]
+                    else:
+                        pts += [q for q in ends if q]
                 elif h in ("fp_line", "fp_rect"):
                     for k in ("start", "end"):
                         if (q := _xy(g, k)):
