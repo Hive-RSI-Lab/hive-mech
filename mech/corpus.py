@@ -12,8 +12,8 @@ failing on a clean base is a false alarm. The score is
 
     100 x (faults caught - false alarms) / faults planted
 
-higher is better. A fault class mech has no check for yet (a switch's
-opening filled in: mech lists top access but doesn't judge it) counts as
+higher is better. A fault class mech has no check for (an LED's
+opening filled in: mech lists what is over an LED but doesn't judge it) counts as
 missed, so a new check raises the score, and a check that cries wolf on a
 good box lowers it. Nothing is stored but this code: the faults are cut,
 added or moved with build123d at run time.
@@ -268,20 +268,63 @@ def added_hits_part(c: Case):
 
 
 def top_access_covered(c: Case):
-    """A switch or LED meant to be reached from above sealed in under a solid lid."""
+    """A switch, or where none is open an LED, meant to be reached from above sealed in under a solid lid."""
     from . import fit
+    from .kicad import is_switch
     if c.lid not in c.parts:
         return None
     bb = c.outer()
-    for ref in c.board.top_access:
+    for ref in sorted(c.board.top_access, key=lambda r: not is_switch(c.board.part(r))):
         p = c.board.part(ref)
         x, y = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
         col = cylinder(x, y, p.z[1] + 0.5, bb.max.Z + 1, 1.0)
         if any(fit._overlap(col, e) >= fit.EPS for e in c.parts.values()):
             continue  # a button or something already over it: not open to seal
         plug = cylinder(x, y, p.z[1] + 0.5, bb.max.Z, 3.0)
-        return c.assembled(_with(c, c.lid, plug)), f"access_{ref}"
+        kind = "reach" if is_switch(p) else "access"   # no check is named access_
+        return c.assembled(_with(c, c.lid, plug)), f"{kind}_{ref}"
     return None
+
+
+def _capped(c: Case):
+    """(switch, the name of the button over it), the first there is."""
+    from . import fit
+    from .kicad import is_switch
+    top = c.outer().max.Z
+    for ref in c.board.top_access:
+        p = c.board.part(ref)
+        if c.lid not in c.parts or not is_switch(p) or p.side == "bottom":
+            continue
+        x, y = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
+        col = cylinder(x, y, p.z[1], max(top, p.z[1]) + 1, 1.0)
+        over = [n for n, e in c.parts.items() if fit._overlap(col, e) >= fit.EPS]
+        if len(over) == 1 and over[0] not in (c.lid, c.base):
+            return p, over[0]
+    return None
+
+
+def button_forgotten(c: Case):
+    """A switch's button left out and the lid closed over it."""
+    got = _capped(c)
+    if not got:
+        return None
+    p, cap = got
+    bb, lid = c.parts[cap].bounding_box(), c.parts[c.lid].bounding_box()
+    parts = _with(c, c.lid, block(bb.min.X, bb.min.Y, lid.max.Z - 1.0, bb.max.X, bb.max.Y, lid.max.Z))
+    del parts[cap]
+    return c.assembled(parts), f"reach_{p.ref}"
+
+
+def button_short(c: Case):
+    """A button whose stem stops 2 mm above its switch: it presses nothing."""
+    got = _capped(c)
+    if not got:
+        return None
+    p, cap = got
+    bb = c.parts[cap].bounding_box()
+    parts = dict(c.parts)
+    parts[cap] = parts[cap] - block(bb.min.X - 1, bb.min.Y - 1, bb.min.Z - 1, bb.max.X + 1, bb.max.Y + 1, p.z[1] + 2.0)
+    return c.assembled(parts), f"reach_{p.ref}"
 
 
 def too_big_for_bed(c: Case):
@@ -320,7 +363,8 @@ def thin_fin(c: Case):
 
 FAULTS: dict[str, Plant] = {f.__name__: f for f in (
     port_blocked, port_deep, standoff_short, hole_moved, pilot_filled, lid_short, board_tight, board_hit, lid_hits_part,
-    floor_hits_leads, parts_overlap, added_hits_part, top_access_covered, too_big_for_bed,
+    floor_hits_leads, parts_overlap, added_hits_part, top_access_covered, button_forgotten,
+    button_short, too_big_for_bed,
     overhang, long_bridge, ledge, island, thin_fin)}
 
 

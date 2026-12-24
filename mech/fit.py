@@ -30,6 +30,17 @@ Each check is a name, ok, and what it measured; `ok` is all of them.
   max_recess overrides that: a number for every port, or {ref: mm, "*": mm}.
   A round plug (SMA, BNC: kicad.ROUND) needs a round column, its plug's
   diameter across, so a round hole of that size passes.
+- reach_<ref>: a switch, button or encoder among the board's top_access
+  parts can be worked with the box closed: nothing is over it, or one
+  separate printed piece is (a button cap, a knob), within max_play (1 mm)
+  of it and standing out past the case round it. The way out is up; down
+  through the floor for a part on the board's bottom; and out through the
+  wall for one named right-angle at an edge. A tongue cut in the lid itself
+  reads as lid: skip the check and say so.
+- plug_<ref>: a connector that mates from above has its plug's room: a
+  column the size of the plug, from the connector's top out through the lid,
+  is clear. plug_known=False says the plug's size isn't known (it is also a
+  line in the report's notes) and the column is the connector's own size.
 - hole_<ref>: something solid holds the board under each mounting hole
   (an annulus round the hole, just below the board).
 - screw_<ref>: something can go through each mounting hole: under the board
@@ -50,9 +61,11 @@ Each check is a name, ok, and what it measured; `ok` is all of them.
   given (`mech build`, `mech fit` and `mech score` give them); FIT's
   `printing` passes printable.check's keyword args (nozzle, max_bridge, ...).
 
-It also lists, without judging, which top_access parts (switches, LEDs, IR
-receivers) have an opening above them (below them, for a part on the
-board's bottom side, seen through the floor), and each part's volume and mass.
+It also lists which top_access parts (switches, LEDs, IR receivers) have an opening above them (below them, for a part on the
+board's bottom side, seen through the floor), without judging the LEDs, IR
+receivers and displays (a thin or clear lid can be right over them), every
+check FIT's `skip` left out with the reason given, and each part's volume and
+mass.
 """
 from __future__ import annotations
 
@@ -62,10 +75,14 @@ import math
 from build123d import Axis, Compound, Cylinder, Face, Kind, Part, Polygon, Pos, Rot, extrude, offset
 
 from .box import block, cylinder, keepout_solid
-from .kicad import ADDED, ROUND, Board
+from .kicad import ADDED, ROUND, Board, is_encoder, is_switch, plugs_from_above, switch_edge, top_plug
 
 EPS = 0.01  # mm^3: an overlap smaller than this is touching, not hitting
 PETG = 1.27  # g/cm^3
+MAX_PLAY = 1.0  # mm between a switch and the cap that works it
+MAX_SHAFT = 20.0  # mm an encoder's shaft can stand out of a body drawn without it
+KNOB_RING = 10.0  # mm across, round the shaft: the wall of a knob's bore is within it
+MIN_BORE = 3.0    # mm of a knob's bore that takes hold of a shaft
 
 
 def _vol(shape) -> float:
@@ -193,6 +210,82 @@ def lid_gap(base, lid, sliver: float = 0.5) -> dict:
     return {"open_mm2": round(area, 1), "where": where}
 
 
+def _way(board: Board, p) -> tuple[int, int]:
+    """(axis, sign) of the way a person reaches this part: 2, 1 is up."""
+    edge = switch_edge(p, board.size) if is_switch(p) else None
+    if edge:
+        return {"W": (0, -1), "E": (0, 1), "S": (1, -1), "N": (1, 1)}[edge]
+    return 2, -1 if p.side == "bottom" else 1
+
+
+def _bounds(shape) -> tuple[list, list]:
+    bb = shape.bounding_box()
+    return [bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]
+
+
+def _column(p, axis: int, sign: int, outer: tuple, across=(1.0, 1.0), back: float = 0.0, round_: bool = False) -> Part:
+    """The room straight out of a part's middle along its way: from its face
+    (back mm behind it) to 1 mm past the case, or past the part when that
+    stands out further."""
+    lo, hi = [p.bbox[0], p.bbox[1], p.z[0]], [p.bbox[2], p.bbox[3], p.z[1]]
+    face = hi[axis] if sign > 0 else lo[axis]
+    end = max(outer[1][axis], face) + 1 if sign > 0 else min(outer[0][axis], face) - 1
+    a, b = sorted((face + sign * (0.01 - back), end))
+    mid = [(x + y) / 2 for x, y in zip(lo, hi)]
+    if axis == 2 and round_:
+        return cylinder(mid[0], mid[1], a, b, across[0])
+    box = [None, None]
+    box[0], box[1] = list(mid), list(mid)
+    for i, size in zip([i for i in range(3) if i != axis], across):
+        box[0][i], box[1][i] = mid[i] - size / 2, mid[i] + size / 2
+    box[0][axis], box[1][axis] = a, b
+    return block(*box[0], *box[1])
+
+
+def _reach(p, way: tuple, col, parts: dict, over: list, fixed: tuple, outer: tuple) -> tuple[bool, dict]:
+    """Can the switch p be worked, given the pieces over it? A cap is one
+    separate piece, no part of the case: not the lid or the base, and under
+    half the case's size seen along the way."""
+    if not over:
+        return True, {"way_out": "open"}
+    axis, sign = way
+    flat = [i for i in range(3) if i != axis]
+
+    def area(lo, hi):
+        return math.prod(hi[i] - lo[i] for i in flat)
+
+    spans = {n: _bounds(e) for n, e in parts.items()}
+    caps = {n for n, s in spans.items() if n not in fixed and area(*s) < 0.5 * area(*outer)}
+    if len(over) > 1 or over[0] not in caps:
+        return False, {"way_out": "closed", "under": over}
+    cap = over[0]
+    face = p.z[1 if sign > 0 else 0] if axis == 2 else p.bbox[axis + (2 if sign > 0 else 0)]
+    lo, hi = _bounds(col & parts[cap])
+    play = max(0.0, sign * ((lo if sign > 0 else hi)[axis] - face))
+    on = play <= MAX_PLAY
+    info = {"way_out": cap, "play_mm": round(play, 2), "max_play_mm": MAX_PLAY}
+    if not on and is_encoder(p):
+        # A box script may cut the encoder down to its body, so the shaft can
+        # run up the knob's bore. The column then meets the bore's closed end:
+        # look at how deep the bore is and how far its mouth is from the body.
+        mouth = _bounds(_column(p, axis, sign, outer, (KNOB_RING, KNOB_RING), round_=True) & parts[cap])
+        mouth = max(0.0, sign * ((mouth[0] if sign > 0 else mouth[1])[axis] - face))
+        on = play - mouth >= MIN_BORE and mouth <= MAX_SHAFT
+        info.update(bore_mm=round(play - mouth, 2), shaft_mm=round(mouth, 2), max_shaft_mm=MAX_SHAFT)
+    # How far it stands out of the case round it: within 1 mm of the cap's
+    # sides, else (a knob in a wide opening) anywhere.
+    lo, hi = spans[cap]
+    near = [list(outer[0]), list(outer[1])]
+    for i in flat:
+        near[0][i], near[1][i] = lo[i] - 1.0, hi[i] + 1.0
+    near = block(*near[0], *near[1])
+    tip = sign * (hi if sign > 0 else lo)[axis]
+    case = [e for n, e in parts.items() if n not in caps]
+    around = [c for c in (near & e for e in case) if _vol(c) >= EPS] or case
+    skin = max((sign * _bounds(c)[1 if sign > 0 else 0][axis] for c in around), default=tip - 1.0)
+    return on and tip - skin > 0.05, {**info, "stands_out_mm": round(tip - skin, 2)}
+
+
 def _vol_area(shape) -> float:
     try:
         return abs(shape.area)
@@ -209,14 +302,22 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     mech.printable.check's keyword args. min_gap: board_gap's clearance. only: run just
     the checks of these names (mech score's planted faults each need one). skip: checks
     not to run, by name or with a trailing * as a prefix ("hole_*": a board held by card
-    guides, not its holes); FIT = {"skip": [...]} in a script."""
-    checks = []
+    guides, not its holes), and why: {name: reason}. FIT = {"skip": {...}} in a
+    script; a bare list of names works and is reported as having no reason."""
+    checks, notes = [], []
+    if isinstance(skip, str):
+        skip = [skip]
+    skips = {k: str(v).strip() if v else "" for k, v in (skip.items() if isinstance(skip, dict) else ((k, "") for k in skip))}
+    skipped = {k: set() for k in skips}
 
     def add(name, ok, **info):
         checks.append({"name": name, "ok": bool(ok), **info})
 
     def w(name) -> bool:
-        if any(name == k or (k.endswith("*") and name.startswith(k[:-1])) for k in skip):
+        hits = [k for k in skips if name == k or (k.endswith("*") and name.startswith(k[:-1]))]
+        for k in hits:
+            skipped[k].add(name)
+        if hits:
             return False
         return only is None or name in only
     enc = list(parts.values())
@@ -306,6 +407,36 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
         add(f"port_{port.ref}", v < EPS and recess <= lim, edge=port.edge, kind=port.kind,
             blocked_mm3=round(v, 3), recess_mm=round(recess, 2), max_recess_mm=lim)
 
+    limits = _bounds(whole)
+    top = []
+    for ref in board.top_access:
+        p = board.part(ref)
+        reach = is_switch(p)
+        plug = not reach and plugs_from_above(p)
+        name = f"reach_{ref}" if reach else f"plug_{ref}"
+        judge = (reach or plug) and w(name)
+        if not judge and only is not None:
+            continue
+        way = _way(board, p)
+        # What's in front of it: above a top part, below a bottom one (seen
+        # through the floor); 1 mm on, even for a part that stands out of the case.
+        col = _column(p, *way, limits, round_=True)
+        over = [n for n, e in parts.items() if _overlap(col, e) >= EPS]
+        if only is None:
+            top.append({"ref": ref, "open_above": not over, "under": over})
+        if judge and reach:
+            ok, info = _reach(p, way, col, parts, over, (lid, base), limits)
+            add(name, ok, **info)
+        elif judge:
+            px, py, down, kind = top_plug(p)
+            col = _column(p, *way, limits, (px - 0.1, py - 0.1), down, kind in ROUND)
+            hit = {n: round(v, 3) for n, e in parts.items() if (v := _overlap(col, e)) >= EPS}
+            add(name, not hit, kind=kind or "unknown", plug_known=kind is not None,
+                plug_mm=[round(px, 2), round(py, 2)], blocked_by=hit)
+            if kind is None:
+                notes.append(f"{name}: no plug size known for {p.footprint}; checked a column the connector's own size, "
+                             f"{px:.1f} x {py:.1f} mm. Check the real plug fits through the lid.")
+
     for h in board.holes:
         if w(f"hole_{h.ref}"):
             r0, r1 = h.drill / 2 + 0.2, max(h.pad / 2, h.drill / 2 + 1.0)
@@ -352,24 +483,17 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
             if only is not None and not {f"{k}_{name}" for k in ("overhang", "bridge", "wall")} & only:
                 continue
             for kind, r in printable.check(part, **(printing or {})).items():
+                if only is None and not w(f"{kind}_{name}"):
+                    continue
                 add(f"{kind}_{name}", r.pop("ok"), **r)
-
-    top = []
-    for ref in board.top_access if only is None else []:
-        p = board.part(ref)
-        cx, cy = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
-        # what's in front of it: above a top part, below a bottom one (seen
-        # through the floor); 1 mm on, even for a part that stands out of the case
-        col = cylinder(cx, cy, p.z[1] + 0.01, max(outer.max.Z, p.z[1]) + 1, 1.0) if p.side != "bottom" else \
-            cylinder(cx, cy, min(outer.min.Z, p.z[0]) - 1, p.z[0] - 0.01, 1.0)
-        over = [n for n, e in parts.items() if _overlap(col, e) >= EPS]
-        top.append({"ref": ref, "open_above": not over, "under": over})
 
     mats = {}
     for name, part in parts.items():
         v = _vol(part) / 1000.0
         mats[name] = {"volume_cm3": round(v, 1), "solid_petg_g": round(v * PETG, 1)}
-    return {"ok": all(c["ok"] for c in checks), "checks": checks, "top_access": top, "material": mats}
+    return {"ok": all(c["ok"] for c in checks), "checks": checks, "top_access": top,
+            "skipped": [{"name": k, "reason": skips[k] or "no reason given", "checks": sorted(v)} for k, v in skipped.items()],
+            "notes": notes, "material": mats}
 
 
 def summary(report: dict) -> str:
@@ -379,11 +503,18 @@ def summary(report: dict) -> str:
         lines.append(f"{'ok  ' if c['ok'] else 'FAIL'} {c['name']}: {info}")
     for t in report.get("top_access", []):
         lines.append(f"     top {t['ref']}: " + ('open above' if t['open_above'] else 'under ' + ', '.join(t['under'])))
+    lines += [f"skip {_skip_line(s)}" for s in report.get("skipped", [])]
+    lines += [f"note {n}" for n in report.get("notes", [])]
     for n, m in report.get("material", {}).items():
         lines.append(f"     {n}: {m['volume_cm3']} cm3, {m['solid_petg_g']} g PETG if solid")
     passed = sum(c["ok"] for c in report["checks"])
     lines.append(f"fit: {passed}/{len(report['checks'])} checks pass")
     return "\n".join(lines)
+
+
+def _skip_line(s: dict) -> str:
+    n = s["checks"]
+    return f"{s['name']}: {s['reason']}" + ("" if n == [s["name"]] else f" ({', '.join(n)})" if n else " (no such check ran)")
 
 
 def _cell(v) -> str:
@@ -405,6 +536,10 @@ def markdown(report: dict, title: str = "") -> str:
         lines += ["", "## Reached from above", ""]
         for t in report["top_access"]:
             lines.append(f"- {t['ref']}: " + ("open above" if t["open_above"] else "under " + ", ".join(t["under"])))
+    if report.get("skipped"):
+        lines += ["", "## Not checked", ""] + [f"- {_skip_line(s)}" for s in report["skipped"]]
+    if report.get("notes"):
+        lines += ["", "## Look at these", ""] + [f"- {n}" for n in report["notes"]]
     if report.get("bought"):
         lines += ["", "## Bought", ""]
         lines += [f"- {n}" + (f": {w}" if w else "") for n, w in report["bought"].items()]

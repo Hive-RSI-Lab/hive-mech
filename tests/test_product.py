@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shared_box import box
 BOARD = "beta.board.json"
 PRINT = {"lid": "flip"}
+FIT = {"skip": {"reach_SW1": "a plain lid; this box is about which boards it holds"}}
 def build(board):
     return box(board)
 '''

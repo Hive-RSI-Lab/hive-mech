@@ -1,6 +1,6 @@
 """mech score's corpus: every planted fault is caught by the check meant
-for it on the tiny box, a fault class with no check is missed, and a check
-failing on a clean base is a false alarm."""
+for it on the tiny box, a sealed switch too, a fault whose check already
+failed is no catch, and a check failing on a clean base is a false alarm."""
 from conftest import FIXTURES
 from mech import corpus
 
@@ -24,15 +24,15 @@ def test_every_fault_is_caught_on_the_tiny_box():
     assert {x["fault"] for x in r["results"]} == set(corpus.FAULTS) - {"top_access_covered"}  # SW1 has a button
 
 
-def test_a_class_with_no_check_is_missed_and_a_failing_clean_base_alarms(tmp_path):
+def test_a_sealed_switch_is_caught_and_a_failing_clean_base_alarms(tmp_path):
     bad, ok = tmp_path / "bad.py", tmp_path / "ok.py"
     bad.write_text(BAD)
     ok.write_text(OK)
     faults = {k: corpus.FAULTS[k] for k in ("port_blocked", "top_access_covered")}
     r = corpus.run({"bad": bad, "ok": ok}, faults)
     got = {(x["base"], x["fault"]): x["caught"] for x in r["results"]}
-    # bad: port_J1 fails clean (one false alarm), so closing it again isn't a catch either;
-    # its lid has no hole over SW1 to seal. ok: SW1 sealed, and mech has no check for that.
-    assert got == {("bad", "port_blocked"): False, ("ok", "port_blocked"): True, ("ok", "top_access_covered"): False}
-    assert r["false_alarms"] == 1
+    # bad: port_J1 and reach_SW1 fail clean (two false alarms), so closing the port again isn't
+    # a catch either; its lid has no hole over SW1 to seal. ok: both faults are caught.
+    assert got == {("bad", "port_blocked"): False, ("ok", "port_blocked"): True, ("ok", "top_access_covered"): True}
+    assert r["false_alarms"] == 2
     assert corpus.score(r) == 0.0

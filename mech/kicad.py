@@ -54,6 +54,15 @@ _TOP_FP = re.compile(r"\bsw[-_]|switch|button|tact|led|encoder|irm|ir[-_]?recv|d
 _PIN_FP = re.compile(r"pin[-_]?header|pin[-_]?socket|pin[-_]?strip|\bhdr|header|\bidc", re.I)
 _UPRIGHT_FP = re.compile(r"vertical|top[-_]?entry|(?:^|[-_])V(?=[-_]|$)", re.I)
 _SIDEWAYS_FP = re.compile(r"horizontal|right[-_ ]?angle|angled|(?:^|[-_])(?:RA|H|R)(?=[-_]|$)", re.I)
+# Switches a finger works: of the top_access parts, the ones the fit check
+# holds to a way out (fit's reach_<ref>). Not a lamp or a display that
+# answers to "sw" by its reference or name.
+_SWITCH_REF = re.compile(r"^(SW|S|BTN|ENC)\d", re.I)
+_SWITCH_FP = re.compile(r"\bsw[-_]|switch|button|(?<!con)tact|encoder", re.I)
+_JUMPER_REF = re.compile(r"^(JP|SJ)\d", re.I)
+_ENCODER_FP = re.compile(r"encoder|(?<![a-z0-9])ec1[12]", re.I)
+_NOT_SWITCH_FP = re.compile(r"^led|irm|ir[-_]?recv|display|oled|lcd", re.I)
+_SIDE_SWITCH_FP = re.compile(r"horizontal|right[-_ ]?angle|angled|side[-_ ]?(?:push|press|actuat)", re.I)
 _HOLE_FP = re.compile(r"mounting[-_ ]?hole", re.I)
 _HOLE_REF = re.compile(r"^(H|MH)\d", re.I)
 _H_HINT = re.compile(r"(?:^|[-_])H(\d+(?:\.\d+)?)(?=[-_.]|$)")
@@ -590,6 +599,65 @@ def mates_from_above(name: str) -> bool:
     if _SIDEWAYS_FP.search(name):
         return False
     return bool(_UPRIGHT_FP.search(name) or _PIN_FP.search(name))
+
+
+def plugs_from_above(part: "Part") -> bool:
+    """A connector (by its reference or name) whose plug comes down onto the
+    board. A jumper (JP1) takes a small shunt that stays inside, no cable."""
+    name = part.footprint.rpartition(":")[2]
+    if _JUMPER_REF.match(part.ref):
+        return False
+    return bool(_CONN_REF.match(part.ref) or _CONN_FP.search(name)) and mates_from_above(name)
+
+
+def is_switch(part: "Part") -> bool:
+    """A part worked by a finger (a button, a slide or toggle switch, an
+    encoder), so sealed in it is no use. Lamps, IR receivers, displays and
+    trimmers are not: a lid over them can be right."""
+    name = part.footprint.rpartition(":")[2]
+    if _NOT_SWITCH_FP.search(name) or part.footprint.startswith(ADDED):
+        return False
+    return bool(_SWITCH_REF.match(part.ref) or _SWITCH_FP.search(name))
+
+
+def is_encoder(part: "Part") -> bool:
+    """A rotary encoder: a knob goes over its shaft."""
+    return is_switch(part) and bool(re.match(r"ENC\d", part.ref, re.I)
+                                    or _ENCODER_FP.search(part.footprint.rpartition(":")[2]))
+
+
+def switch_edge(part: "Part", size, edge_tol: float = EDGE_TOL) -> str | None:
+    """The edge (W E S N) a switch named right-angle is pressed through, when
+    it sits at one; None for one pressed from above (or below, on the
+    board's bottom)."""
+    if not _SIDE_SWITCH_FP.search(part.footprint.rpartition(":")[2]):
+        return None
+    b = part.bbox
+    gaps = {"W": b[0], "E": size[0] - b[2], "S": b[1], "N": size[1] - b[3]}
+    edge = min(gaps, key=gaps.get)
+    return edge if gaps[edge] <= edge_tol else None
+
+
+def top_plug(part: "Part") -> tuple[float, float, float, str | None]:
+    """What comes down onto a connector that mates from above: (across x,
+    across y, how far below the connector's top it reaches, the kind of
+    PLUGS or "header"). The kind is None when nothing says how big the plug
+    is; the size is then the connector's own, half a millimetre in from its
+    courtyard all round."""
+    name = part.footprint.rpartition(":")[2]
+    w, d = part.bbox[2] - part.bbox[0], part.bbox[3] - part.bbox[1]
+    pins = re.search(r"(\d{1,2})x(\d{1,3}).*?P(\d+(?:\.\d+)?)mm", name, re.I)
+    kind = next((k for rx, k in _KINDS if rx.search(name) or rx.search(part.value)), None)
+    if pins and re.search(r"pin[-_]?(header|socket|strip)", name, re.I):
+        rows, cols, pitch = int(pins[1]), int(pins[2]), float(pins[3])
+        a, b, kind = max(rows, cols) * pitch, min(rows, cols) * pitch, "header"
+    elif kind and PLUGS[kind][0]:
+        a, b = PLUGS[kind][:2]
+    else:
+        return max(w - 1.0, 0.5), max(d - 1.0, 0.5), 0.0, None
+    # A plug on bare pins comes down over them, to the header's plastic.
+    down = min(6.0, max(0.0, part.z[1] - part.z[0] - 2.5)) if re.search(r"pin[-_]?(header|strip)", name, re.I) else 0.0
+    return (a, b, down, kind) if w >= d else (b, a, down, kind)
 
 
 def read_heights(path: str | os.PathLike) -> dict:

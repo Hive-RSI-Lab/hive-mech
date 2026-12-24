@@ -13,6 +13,10 @@ def board():
     return read_board(FIXTURES / "tiny.kicad_pcb")
 
 
+# For the boxes below whose lid has no way to SW1, which are about something else.
+NO_BUTTON = {"reach_SW1": "this box is about another check"}
+
+
 def names_failing(report):
     return sorted(c["name"] for c in report["checks"] if not c["ok"])
 
@@ -27,7 +31,7 @@ def test_good_tray_passes(board):
 
 def test_uncut_port_fails(board):
     t = Tray(board)
-    r = fit.check(board, {"base": t.base(), "lid": t.lid()})
+    r = fit.check(board, {"base": t.base(), "lid": t.lid()}, skip=NO_BUTTON)
     assert names_failing(r) == ["port_J1"]
 
 
@@ -42,9 +46,9 @@ def test_port_cut_to_the_receptacle_only_fails_for_usb_c(board):
 
 def test_deep_recess_fails(board):
     t = Tray(board, gap=3.0)
-    r = fit.check(board, {"base": t.cut_ports(t.base()), "lid": t.lid()})
+    r = fit.check(board, {"base": t.cut_ports(t.base()), "lid": t.lid()}, skip=NO_BUTTON)
     assert names_failing(r) == ["port_J1"]
-    r = fit.check(board, {"base": t.cut_ports(t.base()), "lid": t.lid()}, max_recess={"J1": 6.0})
+    r = fit.check(board, {"base": t.cut_ports(t.base()), "lid": t.lid()}, max_recess={"J1": 6.0}, skip=NO_BUTTON)
     assert names_failing(r) == []
 
 
@@ -90,7 +94,7 @@ def test_vents_and_window_cut_material(board):
     base = t.cut_ports(t.base())
     win = t.window(base, "SW1", "S")
     assert win.volume < base.volume
-    assert fit.check(board, {"base": win, "lid": vented})["ok"]
+    assert fit.check(board, {"base": win, "lid": vented}, skip=NO_BUTTON)["ok"]
 
 
 def l_shaped(board):
@@ -103,7 +107,7 @@ def test_cavity_follows_a_shaped_outline(board):
     shaped = l_shaped(board)
     t = Tray(shaped)
     base, lid = t.cut_ports(t.base()), t.lid()
-    r = fit.check(shaped, {"base": base, "lid": lid})
+    r = fit.check(shaped, {"base": base, "lid": lid}, skip=NO_BUTTON)
     assert names_failing(r) == [], fit.summary(r)
     zs = (t.z_floor + 1, t.z_top - 1)
     wall = block(41.0, 24, zs[0], 42.4, 27, zs[1])  # just past the notch's W edge (x = 40)
@@ -116,7 +120,7 @@ def test_cavity_follows_a_shaped_outline(board):
 
 def test_box_shape_still_builds(board):
     t = Tray(board, shape="box")
-    r = fit.check(board, {"base": t.cut_ports(t.base()), "lid": t.lid()})
+    r = fit.check(board, {"base": t.cut_ports(t.base()), "lid": t.lid()}, skip=NO_BUTTON)
     assert names_failing(r) == [], fit.summary(r)
     with pytest.raises(ValueError):
         Tray(board, shape="round")
@@ -187,7 +191,7 @@ def test_nothing_added_no_added_check(board):
 def test_screws_from_below_into_lid_pillars(board):
     t = Tray(board)
     base, lid = t.screws_from_below(t.cut_ports(t.base()), t.lid())
-    r = fit.check(board, {"base": base, "lid": lid})
+    r = fit.check(board, {"base": base, "lid": lid}, skip=NO_BUTTON)
     assert names_failing(r) == [], fit.summary(r)
     h = board.holes[0]
     pillar = block(h.x + 1.4, h.y - 0.5, 3.0, h.x + 2.6, h.y + 0.5, t.z_top - 1)  # in the pillar's wall
@@ -224,9 +228,9 @@ def test_wall_tight_on_the_board_fails_board_gap(board):
     base = t.cut_ports(t.base())
     w = max(p[0] for p in board.outline)
     pad = block(w, 8, 0.0, w + 3, 12, board.thickness)  # touches the E edge: no overlap, no gap
-    r = fit.check(board, {"base": base + pad, "lid": t.lid()})
+    r = fit.check(board, {"base": base + pad, "lid": t.lid()}, skip=NO_BUTTON)
     assert names_failing(r) == ["board_gap"], fit.summary(r)
-    r = fit.check(board, {"base": base + pad, "lid": t.lid()}, min_gap=0.0)
+    r = fit.check(board, {"base": base + pad, "lid": t.lid()}, min_gap=0.0, skip=NO_BUTTON)
     assert "board_gap" not in names_failing(r)
 
 
@@ -234,16 +238,16 @@ def test_boss_without_a_screw_hole_fails_screw(board):
     t = Tray(board)
     base = t.cut_ports(t.base())
     h = board.holes[0]
-    r = fit.check(board, {"base": base + cylinder(h.x, h.y, -4, 0, 2.0), "lid": t.lid()})
+    r = fit.check(board, {"base": base + cylinder(h.x, h.y, -4, 0, 2.0), "lid": t.lid()}, skip=NO_BUTTON)
     assert names_failing(r) == [f"screw_{h.ref}"], fit.summary(r)
     peg = cylinder(h.x, h.y, -4, board.thickness + 1, 2.0)  # a locating peg through the hole
-    r = fit.check(board, {"base": base + peg, "lid": t.lid()})
+    r = fit.check(board, {"base": base + peg, "lid": t.lid()}, skip=NO_BUTTON)
     assert f"screw_{h.ref}" not in names_failing(r), fit.summary(r)
     assert "board_clear" not in names_failing(r), fit.summary(r)   # it's in the hole, not the board
     tight = cylinder(h.x, h.y, -4, board.thickness + 1, h.drill)  # as wide as the hole: it won't go in
-    assert "board_clear" in names_failing(fit.check(board, {"base": base + tight, "lid": t.lid()}))
+    assert "board_clear" in names_failing(fit.check(board, {"base": base + tight, "lid": t.lid()}, skip=NO_BUTTON))
     fat = cylinder(h.x, h.y, -4, board.thickness + 1, h.drill + 1.0)  # wider than the hole: into the board
-    assert "board_clear" in names_failing(fit.check(board, {"base": base + fat, "lid": t.lid()}))
+    assert "board_clear" in names_failing(fit.check(board, {"base": base + fat, "lid": t.lid()}, skip=NO_BUTTON))
 
 
 def test_only_runs_the_named_checks(board):
@@ -310,19 +314,19 @@ def test_keepout_cone_through_the_lid(board):
     assert k.apex[2] == pytest.approx(c1.z[1]) and k.axis == [0, 0, 1] and k.r0 > 0
     t = Tray(b)
     base, lid = t.cut_ports(t.base()), t.lid()
-    r = fit.check(b, {"base": base, "lid": lid})
+    r = fit.check(b, {"base": base, "lid": lid}, skip=NO_BUTTON)
     assert names_failing(r) == ["keepout_c1_fov"]
     ko = next(c for c in r["checks"] if c["name"] == "keepout_c1_fov")
     assert list(ko["blocked_by"]) == ["lid"]
     # a clear window may sit in it; or the lid gets the cone cut through it
     b.keepouts[0].through = ["lid"]
-    assert names_failing(fit.check(b, {"base": base, "lid": lid})) == []
+    assert names_failing(fit.check(b, {"base": base, "lid": lid}, skip=NO_BUTTON)) == []
     b.keepouts[0].through = []
     lid = t.clear_keepout(lid, "c1_fov")
-    assert names_failing(fit.check(b, {"base": base, "lid": lid})) == []
+    assert names_failing(fit.check(b, {"base": base, "lid": lid}, skip=NO_BUTTON)) == []
     # a narrower hole than the cone fans out to is still in its way
     narrow = t.lid() - cylinder(c1.x, c1.y, t.z_top - 5, t.z_top + 5, 2 * k.r0)
-    assert names_failing(fit.check(b, {"base": base, "lid": narrow})) == ["keepout_c1_fov"]
+    assert names_failing(fit.check(b, {"base": base, "lid": narrow}, skip=NO_BUTTON)) == ["keepout_c1_fov"]
 
 
 def test_keepout_side_cone_and_box_round_trip(board, tmp_path):
@@ -356,7 +360,7 @@ def test_lid_lip_clears_a_wide_plugs_opening(board):
     _, _, _, _, z1, _, _ = t.opening(b.port("J1"))
     assert z1 > t.z_top - t.lip[0]           # the case this is about
     lid = t.lid()
-    r = fit.check(b, {"base": t.cut_ports(t.base()), "lid": lid})
+    r = fit.check(b, {"base": t.cut_ports(t.base()), "lid": lid}, skip=NO_BUTTON)
     assert names_failing(r) == [], fit.summary(r)
     # and the notch leaves no sliver of lip on the inside
     from mech import printable
@@ -411,3 +415,184 @@ def test_top_access_part_taller_than_the_case(board):
     b.top_access = [ref, "LED9"]
     r = fit.check(b, {"base": base, "lid": lid})
     assert {x["ref"]: x["under"] for x in r["top_access"]} == {ref: [], "LED9": []}
+
+
+# --- reach_<ref> and plug_<ref>: the way in from outside ---------------------
+
+def check_of(report, name):
+    return next(c for c in report["checks"] if c["name"] == name)
+
+
+def with_part(board, ref, footprint, bbox, z, side="top"):
+    import copy
+    from mech.kicad import Part
+    b = copy.deepcopy(board)
+    b.parts.append(Part(ref, "", footprint, side, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2, 0.0, list(bbox),
+                        list(z), "table", False))
+    b.top_access.append(ref)
+    return b
+
+
+def test_switch_sealed_under_the_lid_fails(board):
+    t = Tray(board)
+    base = t.cut_ports(t.base())
+    r = fit.check(board, {"base": base, "lid": t.lid()})
+    assert names_failing(r) == ["reach_SW1"] and not r["ok"]
+    assert check_of(r, "reach_SW1")["under"] == ["lid"]
+    assert "FAIL reach_SW1" in fit.summary(r) and "| reach_SW1 | fail |" in fit.markdown(r)
+    # the same with a hole over it, and with the box open
+    r = fit.check(board, {"base": base, "lid": t.cut_top(t.lid(), "SW1", d=6.0)})
+    assert r["ok"] and check_of(r, "reach_SW1")["way_out"] == "open"
+    assert fit.check(board, {"base": base}, only={"reach_SW1"})["ok"]
+
+
+def test_a_button_has_to_meet_its_switch_and_come_out(board):
+    t = Tray(board)
+    base = t.cut_ports(t.base())
+    lid, btn = t.button(t.lid(), "SW1")
+
+    def reach(**parts):
+        return check_of(fit.check(board, {"base": base, **parts}, only={"reach_SW1"}), "reach_SW1")
+
+    good = reach(lid=lid, btn=btn)
+    assert good["ok"] and good["way_out"] == "btn" and good["play_mm"] <= 1.0 and good["stands_out_mm"] > 0.5
+    top = board.part("SW1").z[1]
+    bb = btn.bounding_box()
+    # its stem 3 mm short of the switch
+    short = btn - block(bb.min.X - 1, bb.min.Y - 1, bb.min.Z - 1, bb.max.X + 1, bb.max.Y + 1, top + 3.0)
+    r = reach(lid=lid, btn=short)
+    assert not r["ok"] and r["play_mm"] == pytest.approx(3.0, abs=0.05)
+    # its top cut level with the lid: nothing to press
+    flush = btn - block(bb.min.X - 1, bb.min.Y - 1, t.z_top + t.lid_t, bb.max.X + 1, bb.max.Y + 1, bb.max.Z + 1)
+    assert not reach(lid=lid, btn=flush)["ok"]
+    # a solid lid over the button
+    assert not reach(lid=t.lid(), btn=btn)["ok"]
+    # a second button beside it, as tall, isn't the case round it
+    assert reach(lid=lid, btn=btn, btn2=pos_x(btn, bb.size.X + 0.5))["ok"]
+
+
+def test_a_knob_over_an_encoder_drawn_without_its_shaft(board):
+    """An encoder cut down to its body, so the shaft can run up the knob's
+    bore: the knob's mouth has to be within the shaft's reach, and the bore
+    deep enough to hold it. A button that far off its switch still fails."""
+    b = with_part(board, "SW9", "Rotary_Encoder:RotaryEncoder_Alps_EC11E", (8.0, 12.0, 18.0, 22.0), (1.6, 8.2))
+    b.parts = [p for p in b.parts if p.ref == "SW9" or not (p.x > 7 and p.x < 19 and p.y > 11 and p.y < 23)]
+    t = Tray(b)
+    x, y, top = 13.0, 17.0, t.z_top + t.lid_t
+    lid = t.lid() - cylinder(x, y, 0, 60, 12.4)
+
+    def reach(knob, board=b):
+        return check_of(fit.check(board, {"base": t.base(), "lid": lid, "knob": knob}, only={"reach_SW9"}), "reach_SW9")
+
+    def knob(mouth, bore):
+        k = cylinder(x, y, 8.2 + mouth, 60.0, 11.0) + cylinder(x, y, max(top + 1.0, 8.2 + mouth), 60.0, 20.0)
+        return k - cylinder(x, y, 0.0, 8.2 + mouth + bore, 6.2)
+
+    r = reach(knob(6.4, 12.0))
+    assert r["ok"] and r["shaft_mm"] == pytest.approx(6.4, abs=0.05) and r["bore_mm"] == pytest.approx(12.0, abs=0.05)
+    assert not reach(knob(6.4, 0.0))["ok"]      # no bore: nothing takes the shaft
+    assert not reach(knob(25.0, 12.0))["ok"]    # past the shaft's end
+    push = with_part(board, "SW9", "Button_Switch_THT:SW_PUSH_6mm", (8.0, 12.0, 18.0, 22.0), (1.6, 8.2))
+    assert not reach(knob(6.4, 12.0), push)["ok"]
+
+
+def pos_x(shape, dx):
+    from build123d import Pos
+    return Pos(dx, 0, 0) * shape
+
+
+def test_a_half_of_the_case_is_no_button(board):
+    """A two-part case whose halves have names of their own: the top half
+    lies close over the switch, and it is the case, not a cap."""
+    t = Tray(board)
+    r = fit.check(board, {"bottom": t.cut_ports(t.base()), "cover": t.lid()}, only={"reach_SW1"})
+    assert not r["ok"]
+
+
+def test_switch_on_the_bottom_and_one_through_the_wall(board):
+    b = with_part(board, "SW9", "Button_Switch_SMD:SW_SPST_B3U", (9.0, 9.0, 12.0, 12.0), (-1.5, 0.0), "bottom")
+    t = Tray(b)
+    base, lid = t.cut_ports(t.base()), t.lid()
+    parts = {"base": base, "lid": lid}
+    assert not fit.check(b, parts, only={"reach_SW9"})["ok"]
+    parts["base"] = base - cylinder(10.5, 10.5, t.z_bottom - 1, -0.5, 3.0)
+    assert fit.check(b, parts, only={"reach_SW9"})["ok"]
+    # A right-angle button at the W edge is pressed through the wall: a hole over it is no way in.
+    b = with_part(board, "SW8", "Button_Switch_SMD:SW_Tactile_RightAngle", (0.0, 14.0, 4.0, 20.0), (1.6, 5.0))
+    t = Tray(b)
+    base, lid = t.cut_ports(t.base()), t.lid() - cylinder(2.0, 17.0, 0, 40, 4.0)
+    assert not fit.check(b, {"base": base, "lid": lid}, only={"reach_SW8"})["ok"]
+    base -= block(-20, 15.0, 1.8, 0.0, 19.0, 4.8)
+    assert fit.check(b, {"base": base, "lid": lid}, only={"reach_SW8"})["ok"]
+
+
+def test_leds_are_listed_not_judged(board):
+    b = with_part(board, "LED9", "LED_SMD:LED_0603_1608Metric", (9.0, 9.5, 11.0, 10.5), (1.6, 2.4))
+    t = Tray(b)
+    r = fit.check(b, {"base": t.cut_ports(t.base()), "lid": t.lid()}, skip=NO_BUTTON)
+    assert r["ok"] and {"ref": "LED9", "open_above": False, "under": ["lid"]} in r["top_access"]
+    assert not any("LED9" in c["name"] for c in r["checks"])
+
+
+def test_connector_facing_up_needs_its_plugs_room(board):
+    b = with_part(board, "J9", "Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical",
+                  (8.0, 8.0, 19.2, 11.0), (1.6, 10.1))
+    t = Tray(b)
+    base = t.cut_ports(t.base())
+
+    def plug(lid):
+        r = fit.check(b, {"base": base, "lid": lid}, skip=NO_BUTTON)
+        return check_of(r, "plug_J9"), r
+
+    c, r = plug(t.lid())
+    assert names_failing(r) == ["plug_J9"] and list(c["blocked_by"]) == ["lid"] and c["plug_mm"] == [10.16, 2.54]
+    c, _ = plug(t.lid() - cylinder(13.6, 9.5, 0, 40, 3.0))      # a hole, but not the plug's
+    assert not c["ok"]
+    c, r = plug(t.lid() - block(8.2, 8.0, 0, 19.0, 11.0, 40))
+    assert c["ok"] and r["ok"] and r["notes"] == []
+
+
+def test_a_plug_of_unknown_size_is_named(board):
+    b = with_part(board, "J9", "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical",
+                  (8.0, 8.0, 21.0, 14.0), (1.6, 8.6))
+    t = Tray(b)
+    lid = t.lid() - block(8.0, 8.0, 0, 21.0, 14.0, 40)
+    r = fit.check(b, {"base": t.cut_ports(t.base()), "lid": lid}, skip=NO_BUTTON)
+    c = check_of(r, "plug_J9")
+    assert c["ok"] and c["plug_known"] is False
+    assert len(r["notes"]) == 1 and r["notes"][0].startswith("plug_J9: no plug size known")
+    assert "plug_J9: no plug size known" in fit.summary(r) and "## Look at these" in fit.markdown(r)
+
+
+def test_every_skip_is_listed_with_its_reason(board):
+    t = Tray(board)
+    parts = {"base": t.cut_ports(t.base()), "lid": t.lid()}
+    r = fit.check(board, parts, printed=parts,
+                  skip={"reach_SW1": "a reset nobody should press", "wall_*": "", "hole_H7": "typo"})
+    assert {s["name"]: (s["reason"], s["checks"]) for s in r["skipped"]} == {
+        "reach_SW1": ("a reset nobody should press", ["reach_SW1"]),
+        "wall_*": ("no reason given", ["wall_base", "wall_lid"]), "hole_H7": ("typo", [])}
+    assert not any(c["name"].startswith(("wall_", "reach_")) for c in r["checks"])
+    assert "- reach_SW1: a reset nobody should press\n" in fit.markdown(r)
+    assert "skip hole_H7: typo (no such check ran)" in fit.summary(r)
+    r = fit.check(board, parts, skip=["reach_SW1"])            # the short form still works
+    assert r["ok"] and r["skipped"][0]["reason"] == "no reason given"
+
+
+def test_what_counts_as_a_switch():
+    from mech.kicad import Part, is_encoder, is_switch, plugs_from_above
+
+    def part(ref, fp):
+        return Part(ref, "", fp, "top", 0, 0, 0, [0, 0, 6, 6], [1.6, 5], "table", False)
+
+    for ref, fp in (("SW1", "aiee:SW-TH_EC11E1820402"), ("S1", "x:TS-1187A"), ("U3", "x:Button_Tactile_6mm"), ("ENC1", "x:EC11")):
+        assert is_switch(part(ref, fp)), fp
+    for ref, fp in (("LED1", "aiee:LED-SMD_L1.6"), ("U9", "aiee:OPTO-TH_IRM-3638T"), ("RV1", "x:Potentiometer_3296"),
+                    ("DS1", "x:OLED_128x64"), ("TP1", "x:Contact_Pad"), ("LCD1", "x:LCD_1602")):
+        assert not is_switch(part(ref, fp)), fp
+    for fp in ("aiee:SW-TH_EC11E1820402", "Rotary_Encoder:RotaryEncoder_Alps_EC11E", "x:EC11"):
+        assert is_encoder(part("SW1", fp)), fp
+    assert not is_encoder(part("SW1", "aiee:SW-SMD_4P-L5.1-W5.1"))
+    assert not plugs_from_above(part("LED1", "LED_THT:LED_D5.0mm_Vertical"))
+    assert plugs_from_above(part("J1", "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"))
+    assert not plugs_from_above(part("JP1", "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"))  # a jumper
