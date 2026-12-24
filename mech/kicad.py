@@ -296,7 +296,7 @@ def _rot(x: float, y: float, deg: float) -> tuple[float, float]:
     return x * c + y * s, -x * s + y * c
 
 
-def _full_circle(start, mid, end, tol=0.005) -> tuple[float, float, float] | None:
+def _full_circle(start, mid, end, tol=1e-5) -> tuple[float, float, float] | None:
     """(x, y, radius) of an arc that turns all the way round: its ends meet
     and its middle is straight across. None for any other arc."""
     if start is None or mid is None or end is None:
@@ -395,8 +395,11 @@ def _edge_segments(root) -> tuple[list[list[tuple]], list[list[tuple]]]:
 
 def _join(chains, tol=0.02) -> tuple[list[list[tuple]], int]:
     """Chains joined end to end into closed loops; also how many stayed open."""
-    left = [list(c) for c in chains]
-    loops, open_ = [], 0
+    # A chain that is closed as drawn is a loop already: a line that ends on
+    # it must not take it in.
+    loops = [list(c[:-1]) for c in chains if len(c) > 3 and c[0] == c[-1]]
+    left = [list(c) for c in chains if not (len(c) > 3 and c[0] == c[-1])]
+    open_ = 0
 
     def near(a, b):
         return abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol

@@ -266,3 +266,19 @@ def test_only_a_full_turn_is_a_circle():
     assert _full_circle(*_arc_from_angle((0, 0), (0, -3), 350)) is None
     assert _full_circle((1, 1), (1, 1), (1, 1)) is None          # an arc of no size
     assert _full_circle((1, 1), None, (1, 1)) is None
+    # Nearly closed, middle a quarter of the way round: still 40 across.
+    a = math.radians(359.99)
+    pts = _arc_points((20, 0), (0, 20), (20 * math.cos(a), 20 * math.sin(a)))
+    assert max(p[0] for p in pts) - min(p[0] for p in pts) == pytest.approx(40, rel=0.005)
+
+
+def test_a_round_cutout_that_touches_a_corner_stays_a_cutout(tmp_path):
+    (tmp_path / "t.kicad_pcb").write_text("""(kicad_pcb (general (thickness 1.6))
+      (gr_line (start 0 0) (end 50 0) (layer "Edge.Cuts"))
+      (gr_line (start 50 0) (end 50 40) (layer "Edge.Cuts"))
+      (gr_arc (start 50 40) (mid 40 40) (end 50 40) (layer "Edge.Cuts"))
+      (gr_line (start 50 40) (end 0 40) (layer "Edge.Cuts"))
+      (gr_line (start 0 40) (end 0 0) (layer "Edge.Cuts")))""")
+    b = read_board(tmp_path / "t.kicad_pcb")
+    assert b.size == pytest.approx([50.0, 40.0])
+    assert [abs(_area(c)) for c in b.cutouts] == [pytest.approx(math.pi * 25, rel=0.01)]
