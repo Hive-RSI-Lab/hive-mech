@@ -228,10 +228,14 @@ def cmd_ledger(a) -> int:
 
 
 def slice_printed(mod, stls: dict) -> dict | None:
-    """Each printed STL sliced, with the script's SLICE options (a dict
-    value is one part's own); None when there is no slicer to be had."""
+    """Each printed STL sliced on the bed its FIT names, with the script's
+    SLICE options (a dict value is one part's own); None when there is no
+    slicer to be had."""
     opts = getattr(mod, "SLICE", {}) or {}
     common = {k: v for k, v in opts.items() if not isinstance(v, dict)}
+    if bed := (getattr(mod, "FIT", None) or {}).get("bed"):   # the printer the fit check used, not slicer.ini's
+        x, y, z = bed
+        common = {"bed_shape": f"0x0,{x:g}x0,{x:g}x{y:g},0x{y:g}", "max_print_height": f"{z:g}", **common}
     try:
         slicer.ensure(log=lambda m: print(m, file=sys.stderr))
     except Exception as e:

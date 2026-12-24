@@ -236,7 +236,8 @@ leaves a sliver the `wall_` check fails, so thicken the plate there.
 
 The settings are `mech/slicer.ini`: the receiver's own (PETG, 0.4 mm nozzle,
 0.2 mm layers, 4 perimeters, 20 % gyroid, auto support at 45 degrees) on an
-MK4-sized machine's speeds and limits. An enclosure changes them with
+MK4-sized machine's speeds and limits, on the bed `FIT` names if it names
+one. An enclosure changes them with
 PrusaSlicer's own option names, for every part or one:
 
 ```python
