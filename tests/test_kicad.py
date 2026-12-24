@@ -6,7 +6,7 @@ import pytest
 
 from conftest import FIXTURES, ROOT
 from mech import sexpr
-from mech.kicad import Board, _arc_from_angle, _arc_points, _area, _rot, load, read_board
+from mech.kicad import Board, _arc_from_angle, _arc_points, _area, _full_circle, _rot, load, read_board
 
 
 def test_sexpr_reads_numbers_strings_and_nesting():
@@ -239,3 +239,30 @@ def test_a_linked_boards_models_lie_beside_the_link(tmp_path, monkeypatch):
     monkeypatch.setattr(kicad, "_resolve_model", lambda p, d: seen.add(d))
     kicad.read_board(tmp_path / "link/t.kicad_pcb")
     assert seen == {tmp_path / "link"}
+
+
+@pytest.mark.parametrize("arcs", [
+    # KiCad 5's file, then what KiCad 10's `kicad-cli pcb upgrade` makes of it.
+    """(gr_arc (start 100 100) (end 120 100) (angle 360) (layer Edge.Cuts) (width 0.1))
+       (gr_arc (start 100 100) (end 103 100) (angle -360) (layer Edge.Cuts) (width 0.1))""",
+    """(gr_arc (start 120 100) (mid 80 100) (end 120 100) (layer "Edge.Cuts"))
+       (gr_arc (start 103 100) (mid 97 100) (end 103 100) (layer "Edge.Cuts"))""",
+])
+def test_an_outline_drawn_as_one_full_turn_arc_reads_as_a_circle(tmp_path, arcs):
+    ring = arcs.replace("gr_arc", "fp_arc").replace("Edge.Cuts", "F.CrtYd").replace("100", "0").replace("120", "20") \
+        .replace("80", "-20").replace("103", "3").replace("97", "-3").splitlines()[1]
+    (tmp_path / "t.kicad_pcb").write_text(f"""(kicad_pcb (general (thickness 1.6)) {arcs}
+      (footprint "x:Round" (layer "F.Cu") (at 110 100) (property "Reference" "C1") {ring}))""")
+    b = read_board(tmp_path / "t.kicad_pcb")
+    assert b.size == pytest.approx([40.0, 40.0]) and not [w for w in b.warnings if "Edge.Cuts" in w]
+    assert abs(_area(b.outline)) == pytest.approx(math.pi * 400, rel=0.005)
+    assert [abs(_area(c)) for c in b.cutouts] == [pytest.approx(math.pi * 9, rel=0.005)]
+    assert b.part("C1").bbox == pytest.approx([27.0, 17.0, 33.0, 23.0])
+
+
+def test_only_a_full_turn_is_a_circle():
+    assert _full_circle(*_arc_from_angle((0, 0), (0, -3), 360)) == pytest.approx((0, 0, 3))
+    assert _full_circle(*_arc_from_angle((0, 0), (0, -3), 720)) == pytest.approx((0, 0, 3))
+    assert _full_circle(*_arc_from_angle((0, 0), (0, -3), 350)) is None
+    assert _full_circle((1, 1), (1, 1), (1, 1)) is None          # an arc of no size
+    assert _full_circle((1, 1), None, (1, 1)) is None
