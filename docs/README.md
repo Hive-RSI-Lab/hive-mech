@@ -50,8 +50,10 @@ also prints a one-line summary and a warning for every height it guessed.
   `usb-micro`, `usb-a`, `terminal`, `generic`). The kind sets the opening
   the mating plug needs (`Port.opening()`) and how deep the face may sit
   behind the outside (`kicad.PLUGS`).
-- **top_access**: switches, LEDs, IR receivers and displays. Each one needs
-  a decision: a button, a light pipe, a window, or nothing.
+- **top_access**: switches, LEDs, IR receivers, displays, and connectors that
+  mate from above. Each one needs a decision: a button, a light pipe, a
+  window, a slot, or nothing. The fit check fails a switch or a connector
+  sealed in; a lamp or display it only lists.
 
 What the reader doesn't know:
 
@@ -60,7 +62,8 @@ What the reader doesn't know:
   board, or skip their `parts_clear` misses.
 - Any `H<n>`/`MH<n>` reference with a hole of 2 mm or more reads as a
   mount, even a through-hole part's large lead hole. Check `holes` and
-  skip the false ones (`FIT = {"skip": ["hole_H3", "screw_H3"]}`).
+  skip the false ones (`FIT = {"skip": {"hole_H3": "a lead hole, not a mount",
+  "screw_H3": "a lead hole, not a mount"}}`).
 - A part's box is its courtyard (else its fab outline, else its pads), so
   a connector whose courtyard is drawn generously sits in a box bigger
   than the body. Measure the body from the datasheet when the box decides
@@ -149,7 +152,7 @@ a flat metal or PCB panel across one edge with its ports cut. Name what you
 buy in the script, `BOUGHT = {"shell": "Hammond 1455J1201", ...}`: `mech
 build` doesn't export, slice or print-check those parts, and does fit-check
 them. A board in card guides has holes that hold nothing:
-`FIT = {"skip": ["hole_*", "screw_*"]}`.
+`FIT = {"skip": {"hole_*": "held by card guides", "screw_*": "held by card guides"}}`.
 
 **Round ports.** SMA and BNC connectors (`kicad.ROUND`) get a round opening,
 pointed on top so a wall prints upright (`Tray.cut_ports`, `bought.port_hole`).
@@ -194,6 +197,8 @@ alone. The checks:
 | added_parts_clear | what the script added with `board.add_box` doesn't sit inside one of the board's own parts or its leads. Only when something was added |
 | parts_clear | no part's box, and no through-hole lead under the board, runs into the enclosure |
 | port_<ref> | the plug's opening is clear straight out through the wall, and the face isn't recessed deeper than the plug can reach |
+| reach_<ref> | a switch, button or encoder can be worked with the box closed: nothing is over it, or one separate printed piece is (a cap, a knob), within 1 mm of it and standing out past the case round it. One on the board's bottom is reached through the floor, one named right-angle at an edge through the wall. An encoder drawn as its body alone passes when a knob's bore, at least 3 mm deep, has its mouth within 20 mm of the body |
+| plug_<ref> | a connector that mates from above (a vertical header or socket): a column the size of its plug, from the connector's top out through the lid, is clear. When the plug's size isn't known the column is the connector's own size, the check says `plug_known=False`, and the report names it under "Look at these". Jumpers (JP1) aren't judged: a shunt stays inside. Headers the lid covers on purpose take one line: `"skip": {"plug_*": "why"}` |
 | hole_<ref> | the board is held under each mounting hole |
 | screw_<ref> | a screw can go through each mounting hole: the axis under the board is open 2 mm down (a pilot or clearance hole), or a peg fills the hole |
 | bed_<part> | the part as printed fits the bed (default 220 x 220 x 250 mm, a common small printer; give the customer's own with `FIT = {"bed": (256, 256, 256)}`) |
@@ -213,6 +218,13 @@ underside must not run over a lid pillar (it leaves the pillar hanging
 from nothing) or under the lip (the lip then prints on air). The `wall_`
 check reads engraved text and the sharp corners of a 45-degree dovetail as
 thin walls; look at where it points before you thicken anything.
+
+**Leaving a check out.** `FIT = {"skip": {"reach_SW1": "a reset, pressed with
+the lid off"}}` takes a check's name, or a prefix with `*`, and why. The
+report lists every one under "Not checked" with its reason (a plain list of
+names works too, and reads "no reason given"). A switch meant to be closed in,
+a tongue cut in the lid as a button (it reads as lid), and a header whose
+cable stays inside the box each need one.
 
 It also lists what is above each top-access part (open, lid, a button) and
 each part's volume and solid PETG mass, which gives a material cost (PETG is
