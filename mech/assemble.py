@@ -27,19 +27,27 @@ from .kicad import ADDED
 
 TILT, STEP = 32.0, 2.0      # degrees: the steepest way tried, and between tries
 SLIDE = 14.0                # mm sideways, each way
+ROWS = 8                    # sections of the part searched at a time: memory, not the answer
+CHUNK = 100_000             # and points of the body turned at a time
+
+
+def _triangles(part, turn, flip):
+    """The part's mesh, a face at a time: as one list it takes 100 MB on a big case."""
+    part.mesh(0.05, 0.3)      # as mech.printable does: whichever comes first, one mesh
+    for face in part.faces():
+        pts, tris = face.tessellate(0.05, 0.3)
+        p = np.array([(q.Y, q.X, q.Z) if turn else (q.X, q.Y, q.Z) for q in pts], float).reshape(-1, 3)
+        if flip:
+            p[:, 2] *= -1
+        yield from (p[list(t)] for t in tris)
 
 
 def _columns(part, us, vs, zs, turn, flip):
     """Which grid cells of (v, u, z) are plastic: the part's mesh crossed by a
     line up through every (u, v). turn swaps x and y; flip stands it on its head."""
-    pts, tris = part.tessellate(0.08, 0.3)
-    p = np.array([(q.Y, q.X, q.Z) if turn else (q.X, q.Y, q.Z) for q in pts], float)
-    if flip:
-        p[:, 2] *= -1
     pu, pv, pz = us[1] - us[0], vs[1] - vs[0], zs[1] - zs[0]
-    cross = np.zeros((len(vs), len(us), len(zs) + 1), np.int32)
-    for t in tris:
-        a, b, c = p[t[0]], p[t[1]], p[t[2]]
+    odd = np.zeros((len(vs), len(us), len(zs) + 1), bool)
+    for a, b, c in _triangles(part, turn, flip):
         d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
         if abs(d) < 1e-12:
             continue
@@ -57,8 +65,8 @@ def _columns(part, us, vs, zs, turn, flip):
         z = a[2] + s * (b[2] - a[2]) + r * (c[2] - a[2])
         k = np.clip(np.ceil((z - zs[0]) / pz), 0, len(zs)).astype(int)
         jj, ii = np.nonzero(inside)
-        np.add.at(cross, (jj + j0, ii + i0, k[jj, ii]), 1)
-    return np.cumsum(cross, axis=2)[:, :, :-1] % 2 == 1
+        odd[jj + j0, ii + i0, k[jj, ii]] ^= True      # one triangle meets a line once
+    return np.logical_xor.accumulate(odd, axis=2)[:, :, :-1]
 
 
 def _filled(lo, hi, pitch):
@@ -107,8 +115,9 @@ class _Search:
         self.pitch = pitch
         pts = np.concatenate([q for _, q in body])
         self.names = [n for n, _ in body]
-        self.which = np.concatenate([np.full(len(q), i) for i, (_, q) in enumerate(body)])
-        pts = pts[:, [1, 0, 2]] if turn else pts.copy()
+        self.which = np.concatenate([np.full(len(q), i, np.int32) for i, (_, q) in enumerate(body)])
+        if turn:
+            pts = pts[:, [1, 0, 2]]
         bb = part.bounding_box()
         lo, hi = [bb.min.X, bb.min.Y, bb.min.Z], [bb.max.X, bb.max.Y, bb.max.Z]
         if turn:
@@ -132,29 +141,47 @@ class _Search:
         reach = np.hypot(half + SLIDE, self.top - lo[2] + 1)
         self.shape = tuple(_fast(n) for n in (len(self.us) + 2 * math.ceil(reach / pitch) + 2 * self.pad[0],
                                               len(self.zs) + 2 * math.ceil(reach * 0.6 / pitch) + 2 * self.pad[1]))
-        self.far = None
+        self.different = None
 
     def cells(self, tilt):
-        a = math.radians(tilt)
-        d = self.pts - self.mid
-        u = self.mid[0] + d[:, 0] * math.cos(a) - d[:, 2] * math.sin(a)
-        z = self.mid[2] + d[:, 0] * math.sin(a) + d[:, 2] * math.cos(a)
-        i = np.round((u - self.us[0]) / self.pitch).astype(int)
-        j = np.round((self.pts[:, 1] - self.vs[0]) / self.pitch).astype(int)
-        k = np.round((z - self.zs[0]) / self.pitch).astype(int)
-        return j, i, k, z.min()
+        a, low = math.radians(tilt), math.inf
+        out = np.empty((3, len(self.pts)), np.int32)
+        for n in range(0, len(self.pts), CHUNK):      # a big board is a million points
+            pts = self.pts[n:n + CHUNK]
+            d = pts - self.mid
+            u = self.mid[0] + d[:, 0] * math.cos(a) - d[:, 2] * math.sin(a)
+            z = self.mid[2] + d[:, 0] * math.sin(a) + d[:, 2] * math.cos(a)
+            for row, at, zero in zip(out, (pts[:, 1], u, z), (self.vs[0], self.us[0], self.zs[0])):
+                row[n:n + CHUNK] = np.round((at - zero) / self.pitch)
+            low = min(low, z.min())
+        return *out, low
 
     def free(self, tilt):
         """free[slide, lift] at this tilt, and which of them are clear of the part."""
         from scipy import fft
-        if self.far is None:
-            self.far = np.conj(fft.rfft2(self.solid.astype(np.float32), self.shape, axes=(1, 2), workers=2))
+        spec = lambda cells: fft.rfft2(cells, self.shape, axes=(1, 2), workers=2)
+        if self.different is None:
+            # A box has the same section at most v: each different one is searched
+            # once, with the body's rows that meet it counted together.
+            packed = np.packbits(self.solid.reshape(len(self.vs), -1), axis=1)
+            _, self.different, row = np.unique(packed, axis=0, return_index=True, return_inverse=True)
+            self.row = row.reshape(-1)
         j, i, k, low = self.cells(tilt)
         ok = (j >= 0) & (j < len(self.vs))
-        body = np.zeros((len(self.vs), *self.shape), np.float32)
-        body[j[ok], i[ok] % self.shape[0], k[ok] % self.shape[1]] = 1
-        # Cells the moved body and the part share, for every shift at once
-        hit = fft.irfft2((np.conj(fft.rfft2(body, axes=(1, 2), workers=2) * self.far)).sum(0), self.shape)
+        # The moved body's cells, one each however many points lie in it
+        at = np.unique(np.ravel_multi_index((j[ok], i[ok] % self.shape[0], k[ok] % self.shape[1]), (len(self.vs), *self.shape)))
+        j, i, k = np.unravel_index(at, (len(self.vs), *self.shape))
+        row = self.row[j]
+        # Cells it and the part share, for every shift at once
+        total = np.zeros((self.shape[0], self.shape[1] // 2 + 1), np.complex64)
+        for n in range(0, len(self.different), ROWS):
+            here = row // ROWS == n // ROWS
+            if here.any():
+                far = spec(self.solid[self.different[n:n + ROWS]].astype(np.float32))
+                body = np.zeros((len(far), *self.shape), np.float32)
+                np.add.at(body, (row[here] % ROWS, i[here], k[here]), 1)
+                total += (spec(body) * np.conj(far)).sum(0)
+        hit = fft.irfft2(np.conj(total), self.shape)
         du, dz = np.arange(-self.nu, self.nu + 1), np.arange(-self.down, self.nz + 1)
         free = hit[np.ix_(du % self.shape[0], dz % self.shape[1])] < 0.5
         return free, np.broadcast_to(low + dz * self.pitch > self.top, free.shape)
