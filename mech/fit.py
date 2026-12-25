@@ -49,6 +49,8 @@ Each check is a name, ok, and what it measured; `ok` is all of them.
   one edge first, tilted (mech.assemble). Every other check sees only the
   shut case, and a connector that stands through a closed hole in the wall
   can be right there and still have no way in. Needs parts of those names.
+  Parts the script added (Board.add_box) go into the base on their own:
+  goes_in leaves them out, not_moved names them, and nothing says they get in.
 - board_rests: only when no hole_ check runs (a board with no holes, or
   holes that hold nothing): something solid is within 0.5 mm under the
   board, on both sides of its middle. It doesn't judge what holds it down.
@@ -529,7 +531,8 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
         r = way_in(board, parts[piece], flip=name == "lid_goes_on")
         if r["way"] == "clash":     # parts_clear, board_clear and board_gap say where
             continue
-        add(name, r["way"] is not None, **r)
+        apart = sorted(p.ref for p in board.parts if p.footprint.startswith(ADDED)) if name == "goes_in" else []
+        add(name, r["way"] is not None, **r, **({"not_moved": apart} if apart else {}))
         if r["way"] == "corner":
             notes.append(f"{name}: {', '.join(r['blocked'])} stand in walls on two sides that meet. Each side alone tilts in; "
                          "both at once was not worked out. Try it before you print: one corner first, or an open slot up to the rim.")

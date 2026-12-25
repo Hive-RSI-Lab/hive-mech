@@ -1,7 +1,11 @@
 """Can the board get into the box? Every other check looks at the case as it
 stands when it is shut; this one looks for a way there.
 
-The board with its parts is one stiff body. It starts seated in the base (or
+The board with the parts on its own file is one stiff body. Parts the case's
+script added (Board.add_box: a second board, a display, a heatsink) go in on
+their own, so the way into the base leaves them out and names them; the lid
+comes down when they are in, so for it they count.
+The body starts seated in the base (or
 under the lid) and has to come free: straight out, or slid and tilted out over
 one of its four edges, the way a hand puts a board with a connector in the wall
 into a case. The search covers every slide and tilt on a grid (pitch, about
@@ -18,6 +22,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
+
+from .kicad import ADDED
 
 TILT, STEP = 32.0, 2.0      # degrees: the steepest way tried, and between tries
 SLIDE = 14.0                # mm sideways, each way
@@ -73,8 +79,8 @@ def _inside(poly, pts):
     return odd
 
 
-def _body(board, pitch):
-    """[(name, points)]: the board's slab and each of its parts."""
+def _body(board, parts, pitch):
+    """[(name, points)]: the board's slab and each of these parts."""
     poly = [tuple(p) for p in board.outline]
     xs, ys = [p[0] for p in poly], [p[1] for p in poly]
     slab = _filled((min(xs), min(ys), 0.0), (max(xs), max(ys), board.thickness), pitch)
@@ -88,7 +94,7 @@ def _body(board, pitch):
     for h in board.holes:
         keep &= np.hypot(slab[:, 0] - h.x, slab[:, 1] - h.y) > h.drill / 2 + pitch
     out = [("the board", slab[keep])]
-    for p in board.parts:
+    for p in parts:
         if p.z[1] > p.z[0]:
             out.append((p.ref, _filled((p.bbox[0], p.bbox[1], p.z[0]), (p.bbox[2], p.bbox[3], p.z[1]), pitch)))
     return [(n, q) for n, q in out if len(q)]
@@ -221,7 +227,7 @@ def way_in(board, part, flip: bool = False, pitch: float | None = None) -> dict:
     x0, y0 = (min(p[i] for p in board.outline) for i in (0, 1))
     x1, y1 = (max(p[i] for p in board.outline) for i in (0, 1))
     pitch = pitch or max(0.5, round(max(x1 - x0, y1 - y0) / 200, 2))
-    body = _body(board, pitch)
+    body = _body(board, [p for p in board.parts if flip or not p.footprint.startswith(ADDED)], pitch)
     s = _Search(body, part, False, flip, pitch)
     free, _ = s.free(0.0)
     if not free[s.nu, s.down]:
