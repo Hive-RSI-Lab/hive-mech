@@ -44,6 +44,13 @@ Each check is a name, ok, and what it measured; `ok` is all of them.
 - solid_<part>: the part is closed solids throughout. A surface or an open
   mesh overlaps everything by 0 mm^3, so every check below would pass it.
 - measured: only there, and failed, when an overlap couldn't be worked out.
+- goes_in, lid_goes_on: the board gets from outside into the base, and the
+  lid comes down over it: straight, along the board through an open end, or
+  one edge first, tilted (mech.assemble). Every other check sees only the
+  shut case, and a connector that stands through a closed hole in the wall
+  can be right there and still have no way in. Needs parts of those names.
+  Parts the script added (Board.add_box) go into the base on their own:
+  goes_in leaves them out, not_moved names them, and nothing says they get in.
 - board_rests: only when no hole_ check runs (a board with no holes, or
   holes that hold nothing): something solid is within 0.5 mm under the
   board, on both sides of its middle. It doesn't judge what holds it down.
@@ -80,6 +87,7 @@ import math
 
 from build123d import Axis, CenterOf, Compound, Cylinder, Face, Kind, Part, Polygon, Pos, Rot, extrude, offset
 
+from .assemble import way_in
 from .box import block, cylinder, keepout_solid
 from .kicad import ADDED, ROUND, Board, is_encoder, is_switch, plugs_from_above, switch_edge, top_plug
 
@@ -516,6 +524,22 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
         axis = sum(_overlap(cylinder(h.x, h.y, -2.0, -0.1, d), e) for e in enc)
         peg = sum(_overlap(cylinder(h.x, h.y, 0.1, board.thickness - 0.1, d), e) for e in enc)
         add(f"screw_{h.ref}", axis < EPS or peg >= EPS, axis_blocked_mm3=round(axis, 3), peg=peg >= EPS)
+
+    for name, piece in (("goes_in", base), ("lid_goes_on", lid)):
+        if piece not in parts or not w(name):
+            continue
+        r = way_in(board, parts[piece], flip=name == "lid_goes_on")
+        if r["way"] == "clash":     # parts_clear, board_clear and board_gap say where
+            continue
+        apart = sorted(p.ref for p in board.parts if p.footprint.startswith(ADDED)) if name == "goes_in" else []
+        add(name, r["way"] is not None, **r, **({"not_moved": apart} if apart else {}))
+        if r["way"] == "corner":
+            notes.append(f"{name}: {', '.join(r['blocked'])} stand in walls on two sides that meet. Each side alone tilts in; "
+                         "both at once was not worked out. Try it before you print: one corner first, or an open slot up to the rim.")
+        elif r["way"] is None:
+            notes.append(f"{name}: no way was found to get the board past the plastic over {', '.join(r['blocked'])}. Open the wall "
+                         "up to the rim there, or split the case at that height. If that plastic bends out of the way (a clip), "
+                         f"skip {name} and give that as the reason.")
 
     # hole_ is what says the board is held; with none run (a board with no
     # holes, or holes that hold nothing), something else has to say it.
