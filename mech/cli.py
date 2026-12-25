@@ -154,6 +154,7 @@ def cmd_board(a) -> int:
     b = read_board(a.pcb, heights=read_heights(a.heights) if a.heights else None)
     text = b.to_json()
     if a.output:
+        Path(a.output).parent.mkdir(parents=True, exist_ok=True)
         Path(a.output).write_text(text + "\n", encoding="utf-8")
     else:
         print(text)

@@ -269,7 +269,8 @@ class Tray:
         """One screw per mounting hole, from under the base through the board
         into a pillar hanging from the lid: it clamps the board and holds the
         lid. Returns (base, lid). The base gets a clearance hole and a
-        counterbore for the head; the lid a pillar that stops `short` above
+        counterbore for the head, in a collar where the boss is too narrow for
+        it (web of wall round the head); the lid a pillar that stops `short` above
         the board (so the screw pulls the lid down onto the walls) with a
         pilot for an M3 thread-former (2.5 in PETG). The sizes are M3's: a
         hole drilled for another screw (screw_for) gets clear, head and pilot
@@ -278,6 +279,9 @@ class Tray:
         zb, zt, top = self.z_bottom, self.z_top, self.board.thickness
         for h in self.board.holes:
             k = self.scale(h)
+            around = head * k + 2 * self.web
+            if around > self.boss(h):   # the boss alone would leave a sliver round the screw's head
+                base += cylinder(h.x, h.y, zb, min(zb + head_depth + self.web, 0.0), around)
             base -= cylinder(h.x, h.y, zb - 1, 1.0, clear * k)
             base -= cylinder(h.x, h.y, zb - 1, zb + head_depth, head * k)
             lid += cylinder(h.x, h.y, top + short, zt + 0.01, max(pillar_d, pilot * k + 3.5))

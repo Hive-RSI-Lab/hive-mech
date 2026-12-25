@@ -41,6 +41,12 @@ Each check is a name, ok, and what it measured; `ok` is all of them.
   column the size of the plug, from the connector's top out through the lid,
   is clear. plug_known=False says the plug's size isn't known (it is also a
   line in the report's notes) and the column is the connector's own size.
+- solid_<part>: the part is closed solids throughout. A surface or an open
+  mesh overlaps everything by 0 mm^3, so every check below would pass it.
+- measured: only there, and failed, when an overlap couldn't be worked out.
+- board_rests: only when no hole_ check runs (a board with no holes, or
+  holes that hold nothing): something solid is within 0.5 mm under the
+  board, on both sides of its middle. It doesn't judge what holds it down.
 - hole_<ref>: something solid holds the board under each mounting hole
   (an annulus round the hole, just below the board).
 - screw_<ref>: something can go through each mounting hole: under the board
@@ -72,7 +78,7 @@ from __future__ import annotations
 import json
 import math
 
-from build123d import Axis, Compound, Cylinder, Face, Kind, Part, Polygon, Pos, Rot, extrude, offset
+from build123d import Axis, CenterOf, Compound, Cylinder, Face, Kind, Part, Polygon, Pos, Rot, extrude, offset
 
 from .box import block, cylinder, keepout_solid
 from .kicad import ADDED, ROUND, Board, is_encoder, is_switch, plugs_from_above, switch_edge, top_plug
@@ -85,18 +91,68 @@ KNOB_RING = 10.0  # mm across, round the shaft: the wall of a knob's bore is wit
 MIN_BORE = 3.0    # mm of a knob's bore that takes hold of a shaft
 
 
+# What check() couldn't work out: a boolean OCC gave up on. An overlap that
+# failed is no proof of a gap, so each one fails the `measured` check.
+_FAILED: list[str] = []
+
+
 def _vol(shape) -> float:
-    try:
-        return abs(shape.volume) if shape is not None else 0.0
-    except Exception:
-        return 0.0
+    return abs(shape.volume) if shape is not None else 0.0
 
 
 def _overlap(a, b) -> float:
     try:
         return _vol(a & b)
-    except Exception:
+    except Exception as e:
+        _FAILED.append(f"{type(e).__name__}: {e}"[:160])
         return 0.0
+
+
+def _not_solid(part) -> str:
+    """Why a boolean with this part proves nothing, or "" when it is closed
+    solids throughout. A surface (an open mesh, a STEP of faces) overlaps
+    everything by 0 mm^3, which would read as clear of everything."""
+    solids = part.solids()
+    if not solids:
+        return "no solid in it: a surface or an open mesh"
+    loose = len(part.faces()) - sum(len(s.faces()) for s in solids)
+    if loose > 0:
+        return f"{loose} face(s) belong to no solid"
+    if any(s.volume <= 0 for s in solids):
+        return "a solid turned inside out, or with no volume"
+    if any(not s.is_valid for s in solids):
+        return "a solid that isn't closed or crosses itself"
+    return ""
+
+
+def _rests(board: Board, parts: list, reach: float = 0.5) -> tuple[bool, dict]:
+    """Does anything hold the board from below: solid within reach under it
+    (card guides leave a little play), on both sides of its middle whichever
+    way you look, so it doesn't tip off?"""
+    under = Pos(0, 0, -reach) * extrude(Polygon(*[tuple(p) for p in board.outline], align=None), amount=reach)
+    face = Polygon(*[tuple(p) for p in board.outline], align=None).center()
+    su, area, turns = _span(under), 0.0, []
+    for e in parts:
+        if not _boxes_meet(su, _span(e), tol=0.0):
+            continue
+        try:
+            held = under & e
+        except Exception as x:
+            _FAILED.append(f"{type(x).__name__}: {x}"[:160])
+            continue
+        v = _vol(held)
+        if v < EPS:
+            continue
+        area += v / reach
+        turns += [math.atan2(p.Y - face.Y, p.X - face.X) for p in held.vertices()]
+        # Round material (a post) has few corners: its box's say where it is.
+        for s in held.solids():
+            x0, y0, _, x1, y1, _ = _span(s)
+            turns += [math.atan2(y - face.Y, x - face.X) for x in (x0, x1) for y in (y0, y1)]
+    turns.sort()
+    gaps = [b - a for a, b in zip(turns, turns[1:])] + ([turns[0] + 2 * math.pi - turns[-1]] if turns else [])
+    return bool(turns) and max(gaps) <= math.pi + 1e-6, {
+        "under_mm2": round(area, 1), "within_mm": reach, "around_middle": bool(turns) and max(gaps) <= math.pi + 1e-6}
 
 
 def board_solid(board: Board, holes: bool = False) -> Part:
@@ -323,6 +379,12 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     enc = list(parts.values())
     whole = enc[0] if len(enc) == 1 else Compound(children=enc)
     outer = whole.bounding_box()
+    _FAILED.clear()
+
+    for name, part in parts.items():
+        if w(f"solid_{name}"):
+            why = _not_solid(part)
+            add(f"solid_{name}", not why, **({"why": why} if why else {"solids": len(part.solids())}))
 
     if w("board_clear"):
         ov = sum(_overlap(board_solid(board, holes=True), e) for e in enc)
@@ -359,9 +421,13 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     spans = [_span(e) for e in enc]
     for p, b in boxes:
         sb = _span(b)
-        v = sum(_overlap(b, e) for e, se in zip(enc, spans) if _boxes_meet(sb, se, tol=0.0))
-        if v >= EPS:
-            hits.append({"ref": p.ref, "overlap_mm3": round(v, 3)})
+        by, at = {}, None
+        for (n, e), se in zip(parts.items(), spans):
+            if _boxes_meet(sb, se, tol=0.0) and (v := _overlap(b, e)) >= EPS:
+                by[n] = round(v, 3)
+                at = at or [round(c, 1) for c in (b & e).center(CenterOf.BOUNDING_BOX)]
+        if by:
+            hits.append({"ref": p.ref, "overlap_mm3": round(sum(by.values()), 3), "parts": by, "at_mm": at})
     if pc:
         add("parts_clear", not hits, hits=hits)
 
@@ -451,6 +517,12 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
         peg = sum(_overlap(cylinder(h.x, h.y, 0.1, board.thickness - 0.1, d), e) for e in enc)
         add(f"screw_{h.ref}", axis < EPS or peg >= EPS, axis_blocked_mm3=round(axis, 3), peg=peg >= EPS)
 
+    # hole_ is what says the board is held; with none run (a board with no
+    # holes, or holes that hold nothing), something else has to say it.
+    if not any(c["name"].startswith("hole_") for c in checks) and w("board_rests"):
+        ok, info = _rests(board, enc)
+        add("board_rests", ok, **info)
+
     for name, part in (printed or parts).items():
         if not w(f"bed_{name}"):
             continue
@@ -487,6 +559,9 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
                     continue
                 add(f"{kind}_{name}", r.pop("ok"), **r)
 
+    if _FAILED:
+        add("measured", False, failed=len(_FAILED), why=sorted(set(_FAILED))[:5])
+
     mats = {}
     for name, part in parts.items():
         v = _vol(part) / 1000.0
@@ -508,8 +583,14 @@ def summary(report: dict) -> str:
     for n, m in report.get("material", {}).items():
         lines.append(f"     {n}: {m['volume_cm3']} cm3, {m['solid_petg_g']} g PETG if solid")
     passed = sum(c["ok"] for c in report["checks"])
-    lines.append(f"fit: {passed}/{len(report['checks'])} checks pass")
+    lines.append(f"fit: {passed}/{len(report['checks'])} checks pass{_left_out(report)}")
     return "\n".join(lines)
+
+
+def _left_out(report: dict) -> str:
+    """", 3 skipped": what the total leaves out, or nothing."""
+    n = sum(len(s["checks"]) for s in report.get("skipped", []))
+    return f", {n} skipped (not checked)" if n else ""
 
 
 def _skip_line(s: dict) -> str:
@@ -527,7 +608,7 @@ def markdown(report: dict, title: str = "") -> str:
     reached from above and the material."""
     passed = sum(c["ok"] for c in report["checks"])
     lines = [f"# Fit{': ' + title if title else ''}", "",
-             f"{passed}/{len(report['checks'])} checks pass" + ("." if report["ok"] else ", some fail."), "",
+             f"{passed}/{len(report['checks'])} checks pass" + ("" if report["ok"] else ", some fail") + _left_out(report) + ".", "",
              "| check | result | measured |", "|---|---|---|"]
     for c in report["checks"]:
         info = ", ".join(f"{k}={_cell(v)}" for k, v in c.items() if k not in ("name", "ok"))

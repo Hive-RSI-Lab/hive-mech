@@ -596,3 +596,123 @@ def test_what_counts_as_a_switch():
     assert not plugs_from_above(part("LED1", "LED_THT:LED_D5.0mm_Vertical"))
     assert plugs_from_above(part("J1", "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"))
     assert not plugs_from_above(part("JP1", "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"))  # a jumper
+
+
+def _shell(part):
+    """part as an open mesh reads in: its faces, no solid."""
+    from build123d import Shell
+    return Shell(part.faces())
+
+
+def test_an_open_mesh_does_not_read_as_no_clash(board):
+    t = Tray(board)
+    # a slab right through the board: as a solid it clashes, as a surface every overlap is 0
+    slab = block(-3, -3, 0, 53, 33, 3)
+    assert "board_clear" in names_failing(fit.check(board, {"base": slab}, only={"board_clear"}))
+    r = fit.check(board, {"base": _shell(slab)}, only={"board_clear", "solid_base"})
+    assert names_failing(r) == ["solid_base"]
+    assert "no solid" in next(c for c in r["checks"] if c["name"] == "solid_base")["why"]
+    r = fit.check(board, {"base": t.base()}, only={"solid_base"})
+    assert r["ok"] and r["checks"][0]["solids"] == 1
+
+
+def test_loose_faces_beside_a_solid_fail(board):
+    from build123d import Compound
+    mixed = Compound(children=[Tray(board).base(), _shell(block(5, 5, 0, 9, 9, 1))])
+    r = fit.check(board, {"base": mixed}, only={"solid_base"})
+    assert "belong to no solid" in r["checks"][0]["why"]
+
+
+def test_an_overlap_that_cannot_be_worked_out_fails(board):
+    class Broken:
+        def __init__(self, part):
+            self.part = part
+
+        def __getattr__(self, name):
+            return getattr(self.part, name)
+
+        def __rand__(self, other):
+            raise RuntimeError("boolean gave up")
+
+        __and__ = __rand__
+    part = Broken(block(60, 60, 0, 61, 61, 1))
+    with pytest.raises(Exception):
+        part & part
+    fit._FAILED.clear()
+    assert fit._overlap(part, part) == 0.0 and fit._FAILED == ["RuntimeError: boolean gave up"]
+    r = fit.check(board, {"base": Tray(board).base()}, only={"board_clear"})   # the last run's failure isn't this one's
+    assert r["ok"]
+
+
+def test_a_failed_boolean_fails_the_report(board, monkeypatch):
+    def gave_up(a, b):
+        fit._FAILED.append("RuntimeError: boolean gave up")
+        return 0.0
+    monkeypatch.setattr(fit, "_overlap", gave_up)
+    r = fit.check(board, {"base": Tray(board).base()}, only={"board_clear"})
+    assert names_failing(r) == ["measured"] and not r["ok"]
+
+
+def _without_holes(board):
+    import copy
+    b = copy.deepcopy(board)
+    b.holes = []
+    return b
+
+
+def test_a_board_without_holes_needs_something_under_it(board):
+    b = _without_holes(board)
+    walls = block(-3, -3, -5, 53, 33, 10) - block(-1, -1, -4, 51, 31, 11)   # an open box: the board would drop to its floor
+    only = {"board_rests"}
+    assert names_failing(fit.check(b, {"base": walls}, only=only)) == ["board_rests"]
+    ledges = walls + block(-1, -1, -4, 1, 31, 0) + block(49, -1, -4, 51, 31, -0.2)
+    assert fit.check(b, {"base": ledges}, only=only)["ok"]
+    one_side = walls + block(-1, -1, -4, 1, 31, 0)
+    r = fit.check(b, {"base": one_side}, only=only)
+    assert names_failing(r) == ["board_rests"] and r["checks"][0]["under_mm2"] > 0   # held, and tips off
+    post = walls + cylinder(25, 15, -4, 0, 6)
+    assert fit.check(b, {"base": post}, only=only)["ok"]
+
+
+def test_holes_that_hold_nothing_leave_board_rests(board):
+    t = Tray(board)
+    parts = {"base": t.cut_ports(t.base()), "lid": t.lid()}
+    names = [c["name"] for c in fit.check(board, parts, skip=NO_BUTTON)["checks"]]
+    assert "board_rests" not in names and "hole_H1" in names
+    r = fit.check(board, parts, skip={**NO_BUTTON, "hole_*": "card guides"})
+    assert "board_rests" in [c["name"] for c in r["checks"]] and r["ok"]
+
+
+def test_the_total_says_what_was_skipped(board):
+    t = Tray(board)
+    parts = {"base": t.cut_ports(t.base()), "lid": t.lid()}
+    r = fit.check(board, parts, skip={**NO_BUTTON, "screw_*": "glued"})
+    assert fit.summary(r).splitlines()[-1].endswith("checks pass, 3 skipped (not checked)")
+    assert "checks pass, 3 skipped (not checked)." in fit.markdown(r)
+    r = fit.check(board, {"base": t.base()}, only={"board_clear"})
+    assert fit.summary(r).splitlines()[-1] == "fit: 1/1 checks pass"
+
+
+def test_parts_clear_names_the_piece_and_the_place(board):
+    p = next(p for p in board.parts if p.ref == "C1")
+    x, y = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
+    bar = block(x - 1, y - 1, p.z[1] - 1, x + 1, y + 1, p.z[1] + 5)
+    r = fit.check(board, {"base": Tray(board).base(), "lid": bar}, only={"parts_clear"})
+    hit = r["checks"][0]["hits"][0]
+    assert hit["ref"] == "C1" and list(hit["parts"]) == ["lid"]
+    assert hit["at_mm"] == pytest.approx([x, y, p.z[1] - 0.5], abs=0.11)
+
+
+def test_screws_from_below_leaves_a_wall_round_the_head(board):
+    from mech import printable
+    t = Tray(board)
+    base, lid = t.screws_from_below(t.base(), t.lid())
+    assert printable.check(base)["wall"]["ok"], printable.check(base)["wall"]
+
+
+def test_a_part_with_no_height_still_draws(board, tmp_path):
+    from mech.render import render
+    t = Tray(board)
+    b = with_part(board, "X9", "lib:FLAT", [5, 5, 8, 8], [1.6, 1.6])
+    render(b, {"base": t.base()}, tmp_path / "r", views=["top"])
+    assert list((tmp_path / "r").glob("*.png"))

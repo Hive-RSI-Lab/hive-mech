@@ -94,6 +94,8 @@ def render(board: Board, parts: dict, out: str | Path, explode: float = 20.0, vi
         # Far parts first so near ones paint over them.
         dist = lambda p: -((p.bbox[0] + p.bbox[2]) / 2 * d[0] + (p.bbox[1] + p.bbox[3]) / 2 * d[1] + p.z[1] * d[2])
         for p in sorted(shown, key=dist, reverse=True):
+            if p.z[1] - p.z[0] <= 0:   # a part with no height has no box
+                continue
             col = COLORS["port"] if p.ref in port_refs else COLORS["top"] if p.ref in board.top_access else COLORS["part"]
             fills.append((part_box(p), col))
         for shape, col in fills:

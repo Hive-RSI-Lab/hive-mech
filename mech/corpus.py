@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from build123d import Plane, Polygon, Pos, extrude
+from build123d import Plane, Polygon, Pos, Shell, extrude
 
 from .box import block, cylinder
 from .cli import ROOT, printed_parts, run_script
@@ -163,6 +163,20 @@ def hole_moved(c: Case):
     h = b.holes[0]
     h.x += 8.0 if h.x < b.size[0] / 2 else -8.0
     return c.assembled(dict(c.parts), b), f"hole_{h.ref}"
+
+
+def board_unheld(c: Case):
+    """A board with no mounting holes and nothing under it: the case cut away 1 mm below it."""
+    b = copy.deepcopy(c.board)
+    b.holes = []
+    w, d = b.size
+    gap = block(-1.0, -1.0, -1.0, w + 1.0, d + 1.0, 0.0)
+    return c.assembled({n: p - gap for n, p in c.parts.items()}, b), "board_rests"
+
+
+def open_mesh(c: Case):
+    """The base as an open mesh reads in, faces and no solid: it overlaps everything by nothing."""
+    return c.assembled({**c.parts, c.base: Shell(c.parts[c.base].faces())}), f"solid_{c.base}"
 
 
 def pilot_filled(c: Case):
@@ -362,7 +376,7 @@ def thin_fin(c: Case):
 
 
 FAULTS: dict[str, Plant] = {f.__name__: f for f in (
-    port_blocked, port_deep, standoff_short, hole_moved, pilot_filled, lid_short, board_tight, board_hit, lid_hits_part,
+    port_blocked, port_deep, standoff_short, hole_moved, board_unheld, open_mesh, pilot_filled, lid_short, board_tight, board_hit, lid_hits_part,
     floor_hits_leads, parts_overlap, added_hits_part, top_access_covered, button_forgotten,
     button_short, too_big_for_bed,
     overhang, long_bridge, ledge, island, thin_fin)}
