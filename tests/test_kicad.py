@@ -6,7 +6,7 @@ import pytest
 
 from conftest import FIXTURES, ROOT
 from mech import sexpr
-from mech.kicad import Board, _arc_from_angle, _arc_points, _area, _full_circle, _rot, load, read_board
+from mech.kicad import _KINDS, Board, _arc_from_angle, _arc_points, _area, _full_circle, _rot, load, read_board
 
 
 def test_sexpr_reads_numbers_strings_and_nesting():
@@ -282,3 +282,50 @@ def test_a_round_cutout_that_touches_a_corner_stays_a_cutout(tmp_path):
     b = read_board(tmp_path / "t.kicad_pcb")
     assert b.size == pytest.approx([50.0, 40.0])
     assert [abs(_area(c)) for c in b.cutouts] == [pytest.approx(math.pi * 25, rel=0.01)]
+
+
+def test_usb_kinds_with_kicads_own_footprint_names():
+    # KiCad's library joins the words with _, which is a word character: a \b after the C misses it
+    def kicad_kind(name):
+        return next((k for rx, k in _KINDS if rx.search(name)), None)
+    for name, kind in (("Connector_USB:USB_C_Receptacle_GCT_USB4085", "usb-c"), ("lib:USB-C-SMD_TEST", "usb-c"),
+                       ("Connector_USB:USB_A_Molex_67643_Horizontal", "usb-a"), ("lib:USB-A", "usb-a"),
+                       ("Connector_USB:USB_Micro-B_Molex-105017-0001", "usb-micro")):
+        assert kicad_kind(name) == kind, name
+    assert kicad_kind("lib:USB_Adapter") not in ("usb-a", "usb-c") and kicad_kind("lib:USB_Cable") != "usb-c"
+
+
+def _box_with_top(tmp_path, top, more=""):
+    (tmp_path / "t.kicad_pcb").write_text(f"""(kicad_pcb (general (thickness 1.6))
+      (gr_line (start 0 0) (end 0 40) (layer "Edge.Cuts"))
+      (gr_line (start 0 40) (end 60 40) (layer "Edge.Cuts"))
+      (gr_line (start 60 40) (end 60 0) (layer "Edge.Cuts"))
+      {top} {more})""")
+    return read_board(tmp_path / "t.kicad_pcb")
+
+
+def test_a_curved_edge_keeps_its_curve(tmp_path):
+    b = _box_with_top(tmp_path, """(gr_curve (pts (xy 60 0) (xy 60 -20) (xy 0 -20) (xy 0 0)) (layer "Edge.Cuts"))""")
+    # A cubic with both handles 20 out bulges three quarters of that
+    assert b.size == pytest.approx([60.0, 55.0]) and not [w for w in b.warnings if "Edge.Cuts" in w]
+
+
+def test_edge_cuts_drawn_in_a_footprint_count(tmp_path):
+    line = """(gr_line (start 60 0) (end 0 0) (layer "Edge.Cuts"))"""
+    slot = """(footprint "lib:SLOT" (layer "F.Cu") (at 30 20 90)
+        (fp_rect (start -5 -1) (end 5 1) (layer "Edge.Cuts")) (fp_line (start 0 0) (end 9 0) (layer "F.SilkS")))"""
+    b = _box_with_top(tmp_path, line, slot)
+    (cut,) = b.cutouts
+    assert (min(p[0] for p in cut), max(p[0] for p in cut)) == pytest.approx((29.0, 31.0))
+    assert (min(p[1] for p in cut), max(p[1] for p in cut)) == pytest.approx((15.0, 25.0))
+    # and one that closes the board's own outline (a card edge)
+    edge = """(footprint "lib:CARD" (layer "F.Cu") (at 30 0) (fp_line (start 30 0) (end -30 0) (layer "Edge.Cuts")))"""
+    b = _box_with_top(tmp_path, edge)
+    assert b.size == pytest.approx([60.0, 40.0]) and not [w for w in b.warnings if "Edge.Cuts" in w]
+
+
+def test_board_command_makes_the_output_folder(tmp_path):
+    from mech.cli import main
+    _box_with_top(tmp_path, """(gr_line (start 60 0) (end 0 0) (layer "Edge.Cuts"))""")
+    out = tmp_path / "new" / "deep" / "board.json"
+    assert main(["board", str(tmp_path / "t.kicad_pcb"), "-o", str(out)]) == 0 and out.exists()

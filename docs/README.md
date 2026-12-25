@@ -32,15 +32,17 @@ everything an enclosure needs, in one frame: mm, X right, Y up, origin at
 the outline box's lower-left corner, z = 0 at the board's bottom face. It
 also prints a one-line summary and a warning for every height it guessed.
 
-- **outline**, **cutouts**: the Edge.Cuts loops. Arcs and circles are
-  turned into segments.
+- **outline**, **cutouts**: the Edge.Cuts loops, the board's own and those
+  drawn in a footprint. Arcs, circles and curves are turned into segments.
 - **holes**: mounting holes (MountingHole footprints, or H/MH refs with a
   hole of 2 mm or more), with their drill and pad size.
 - **parts**: every footprint's courtyard box, side, z span and `under`
   (how far its leads stick out past the other face). `height_from` says
   where the height came from:
   - `model`: the 3D model the footprint names, VRML or STEP, with its
-    offset, rotation and scale applied.
+    offset, rotation and scale applied. KiCad's own models are found in
+    the folder `MECH_KICAD_3DMODELS` names, else in the newest KiCad under
+    `HIVE_TOOLS`; with neither, set it, or most heights come from the table.
   - `name`: an `H<n>` in the footprint's name.
   - `table`: a common package.
   - `guess`: 5 mm, with a warning.
@@ -190,16 +192,19 @@ alone. The checks:
 
 | check | what it means |
 |---|---|
+| solid_<part> | the part is closed solids throughout. A surface or an open mesh overlaps everything by 0 mm³, so the checks below would pass it whatever it runs into |
 | board_clear | the board slab touches nothing; a peg may stand in a mounting hole that is wider than it |
 | board_gap | nothing comes within 0.1 mm of the board's edge (`FIT = {"min_gap": ...}`): a wall that only touches it passes board_clear, but a printed box won't take the board |
 | parts_apart | base, lid and buttons don't overlap as assembled |
 | lid_covers | from above, the lid's outline and the base's wall tops cover the base's whole plan: no strip left open over the cavity (holes cut into the lid don't count, nor a fit gap under 1 mm round a lid that drops inside the walls). Only with a `base` and a `lid` part; `FIT = {"lid": ..., "base": ...}` names others |
 | added_parts_clear | what the script added with `board.add_box` doesn't sit inside one of the board's own parts or its leads. Only when something was added |
-| parts_clear | no part's box, and no through-hole lead under the board, runs into the enclosure |
+| parts_clear | no part's box, and no through-hole lead under the board, runs into the enclosure. A hit names the piece it runs into and where (`at_mm`) |
+| measured | only there, and failed, when an overlap couldn't be worked out: no proof of a gap |
 | port_<ref> | the plug's opening is clear straight out through the wall, and the face isn't recessed deeper than the plug can reach |
 | reach_<ref> | a switch, button or encoder can be worked with the box closed: nothing is over it, or one separate printed piece is (a cap, a knob), within 1 mm of it and standing out past the case round it. One on the board's bottom is reached through the floor, one named right-angle at an edge through the wall. An encoder drawn as its body alone passes when a knob's bore, at least 3 mm deep, has its mouth within 20 mm of the body |
 | plug_<ref> | a connector that mates from above (a vertical header or socket): a column the size of its plug, from the connector's top out through the lid, is clear. When the plug's size isn't known the column is the connector's own size, the check says `plug_known=False`, and the report names it under "Look at these". Jumpers (JP1) aren't judged: a shunt stays inside. Headers the lid covers on purpose take one line: `"skip": {"plug_*": "why"}` |
 | hole_<ref> | the board is held under each mounting hole |
+| board_rests | something solid is within 0.5 mm under the board, on both sides of its middle. Only when no hole_ check runs: a board with no holes, or `"skip": {"hole_*": "why"}`. It doesn't judge what holds the board down |
 | screw_<ref> | a screw can go through each mounting hole: the axis under the board is open 2 mm down (a pilot or clearance hole), or a peg fills the hole |
 | bed_<part> | the part as printed fits the bed (default 220 x 220 x 250 mm, a common small printer; give the customer's own with `FIT = {"bed": (256, 256, 256)}`) |
 | overhang_<part> | turned as it prints (`PRINT`), no downward surface is steeper than 45 degrees from upright. A teardrop's 45-degree point passes; a horizontal round hole up to 7 mm across doesn't count |

@@ -101,9 +101,9 @@ ROUND = {"sma", "bnc"}
 _KINDS = [
     (re.compile(r"(?:^|[-_:])SMA(?:[-_]|$)|sma[-_]?(?:edge|jack|female|plug)|rp[-_]?sma", re.I), "sma"),
     (re.compile(r"(?:^|[-_:])BNC(?:[-_]|$)", re.I), "bnc"),
-    (re.compile(r"usb[-_]?c\b|type[-_]?c|usb4105|usb-3\.1-smd_16p", re.I), "usb-c"),
+    (re.compile(r"usb[-_]?c(?![a-z])|type[-_]?c|usb4105|usb-3\.1-smd_16p", re.I), "usb-c"),
     (re.compile(r"micro[-_]?usb|usb[-_]?micro", re.I), "usb-micro"),
-    (re.compile(r"usb[-_]?a\b", re.I), "usb-a"),
+    (re.compile(r"usb[-_]?a(?![a-z])", re.I), "usb-a"),
     (re.compile(r"terminal|screw|DB128|KF128|KF301|DG301|phoenix|5\.08|3\.81", re.I), "terminal"),
 ]
 ADDED = "enclosure:"  # footprint prefix of a part a script added (Board.add_box), not a footprint
@@ -375,30 +375,55 @@ def _xy(node, name):
     return (c[1], c[2]) if c is not None else None
 
 
+def _curve_points(pts, n=24):
+    """Points along a cubic Bezier (gr_curve): its two ends and two handles."""
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = pts
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        a, b, c, d = (1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3
+        out.append((a * x0 + b * x1 + c * x2 + d * x3, a * y0 + b * y1 + c * y2 + d * y3))
+    out[0], out[-1] = tuple(pts[0]), tuple(pts[3])
+    return out
+
+
 def _edge_segments(root) -> tuple[list[list[tuple]], list[list[tuple]]]:
-    """Edge.Cuts as open chains (lines, arcs) and closed loops (circles, rects, polys)."""
+    """Edge.Cuts as open chains (lines, arcs, curves) and closed loops
+    (circles, rects, polys): the board's own, and those a footprint draws (a
+    connector's cut-out, a card-edge outline), turned and placed as it is."""
     chains, loops = [], []
-    for g in root[1:]:
-        h = head(g)
-        if h not in ("gr_line", "gr_arc", "gr_circle", "gr_rect", "gr_poly", "gr_curve"):
-            continue
-        if value(g, "layer") != "Edge.Cuts":
-            continue
-        if h == "gr_line":
-            chains.append([_xy(g, "start"), _xy(g, "end")])
-        elif h == "gr_arc":
-            chains.append(_arc_points(*_arc_ends(g)))
-        elif h == "gr_curve":
-            pts = [(p[1], p[2]) for p in find_all(find(g, "pts"), "xy")]
-            chains.append([pts[0], pts[-1]])
-        elif h == "gr_circle":
-            c, e = _xy(g, "center"), _xy(g, "end")
-            loops.append(_circle_points(c[0], c[1], math.hypot(e[0] - c[0], e[1] - c[1])))
-        elif h == "gr_rect":
-            (x0, y0), (x1, y1) = _xy(g, "start"), _xy(g, "end")
-            loops.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
-        elif h == "gr_poly":
-            loops.append([(p[1], p[2]) for p in find_all(find(g, "pts"), "xy")])
+
+    def read(node, kind, put):
+        for g in node[1:]:
+            h = head(g)
+            if not (isinstance(h, str) and h.startswith(kind)) or value(g, "layer") != "Edge.Cuts":
+                continue
+            h = h[len(kind):]
+            if h == "line":
+                chains.append(put([_xy(g, "start"), _xy(g, "end")]))
+            elif h == "arc":
+                chains.append(put(_arc_points(*_arc_ends(g))))
+            elif h == "curve":
+                pts = [(p[1], p[2]) for p in find_all(find(g, "pts"), "xy")]
+                chains.append(put(_curve_points(pts) if len(pts) == 4 else pts))
+            elif h == "circle":
+                c, e = _xy(g, "center"), _xy(g, "end")
+                loops.append(put(_circle_points(c[0], c[1], math.hypot(e[0] - c[0], e[1] - c[1]))))
+            elif h == "rect":
+                (x0, y0), (x1, y1) = _xy(g, "start"), _xy(g, "end")
+                loops.append(put([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]))
+            elif h == "poly":
+                loops.append(put([(p[1], p[2]) for p in find_all(find(g, "pts"), "xy")]))
+
+    read(root, "gr_", lambda pts: pts)
+    for fp in root[1:]:
+        at = find(fp, "at") if head(fp) in ("footprint", "module") else None
+        if at is not None:
+            turn = at[3] if len(at) > 3 and isinstance(at[3], float) else 0.0
+
+            def put(pts, x=at[1], y=at[2], turn=turn):
+                return [(x + dx, y + dy) for dx, dy in (_rot(px, py, turn) for px, py in pts)]
+            read(fp, "fp_", put)
     return chains, loops
 
 
@@ -470,7 +495,7 @@ def _resolve_model(path: str, pcb_dir: Path) -> Path | None:
 
 
 def kicad_3dmodels() -> Path | None:
-    """KiCad's stock 3D model folder: $KICAD_3DMODELS, else the newest KiCad in the Hive's tools."""
+    """KiCad's stock 3D model folder: $MECH_KICAD_3DMODELS, else the newest KiCad in the Hive's tools."""
     env = os.environ.get("MECH_KICAD_3DMODELS")
     if env and Path(env).is_dir():
         return Path(env)
