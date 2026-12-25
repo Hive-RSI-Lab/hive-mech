@@ -174,6 +174,13 @@ def board_unheld(c: Case):
     return c.assembled({n: p - gap for n, p in c.parts.items()}, b), "board_rests"
 
 
+def roofed_over(c: Case):
+    """The board shut in: a plate in the base over all of it, clear of every part."""
+    top = max([c.board.thickness] + [p.z[1] for p in c.board.parts])
+    w, d = c.board.size
+    return c.assembled(_with(c, c.base, block(-0.5, -0.5, top + 0.4, w + 0.5, d + 0.5, top + 1.6))), "goes_in"
+
+
 def open_mesh(c: Case):
     """The base as an open mesh reads in, faces and no solid: it overlaps everything by nothing."""
     return c.assembled({**c.parts, c.base: Shell(c.parts[c.base].faces())}), f"solid_{c.base}"
@@ -376,7 +383,7 @@ def thin_fin(c: Case):
 
 
 FAULTS: dict[str, Plant] = {f.__name__: f for f in (
-    port_blocked, port_deep, standoff_short, hole_moved, board_unheld, open_mesh, pilot_filled, lid_short, board_tight, board_hit, lid_hits_part,
+    port_blocked, port_deep, standoff_short, hole_moved, board_unheld, roofed_over, open_mesh, pilot_filled, lid_short, board_tight, board_hit, lid_hits_part,
     floor_hits_leads, parts_overlap, added_hits_part, top_access_covered, button_forgotten,
     button_short, too_big_for_bed,
     overhang, long_bridge, ledge, island, thin_fin)}
