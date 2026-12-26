@@ -526,6 +526,21 @@ def test_switch_on_the_bottom_and_one_through_the_wall(board):
     assert fit.check(b, {"base": base, "lid": lid}, only={"reach_SW8"})["ok"]
 
 
+def test_a_slide_switch_whose_handle_passes_the_edge_is_worked_through_the_wall(board):
+    """Its footprint isn't named right-angle: the handle past the board says it."""
+    def reach(x0, slot, name="aiee:SW-TH_MSK12C02"):
+        b = with_part(board, "SW8", name, (x0, 13.0, x0 + 6.0, 21.0), (1.6, 5.1))
+        t = Tray(b)
+        base = t.cut_ports(t.base())
+        if slot:
+            base -= block(-20, 12.4, 1.4, 0.0, 21.6, 5.5)
+        return check_of(fit.check(b, {"base": base, "lid": t.lid()}, only={"reach_SW8"}), "reach_SW8")
+
+    assert reach(-0.75, slot=True)["ok"]
+    assert reach(-0.75, slot=False)["under"] == ["base"]    # no slot: shut in by the wall
+    assert reach(0.0, slot=True)["under"] == ["lid"]        # level with the board: worked from above
+
+
 def test_leds_are_listed_not_judged(board):
     b = with_part(board, "LED9", "LED_SMD:LED_0603_1608Metric", (9.0, 9.5, 11.0, 10.5), (1.6, 2.4))
     t = Tray(b)
