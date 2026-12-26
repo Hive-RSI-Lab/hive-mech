@@ -207,9 +207,18 @@ def _tight(parts: dict, gap: float) -> list:
         for b in names[i + 1:]:
             if not _boxes_meet(spans[a], spans[b], tol=gap) or _overlap(parts[a], parts[b]) >= EPS:
                 continue    # apart, or in each other: parts_apart says so
-            ways = [w for w, x, y in (("E", d, 0), ("W", -d, 0), ("N", 0, d), ("S", 0, -d))
-                    if _overlap(Pos(x, y, 0) * parts[b], parts[a]) >= EPS]
-            held = [w for w in ways if {"E": "W", "W": "E", "N": "S", "S": "N"}[w] in ways]
+            # Only the slice where the two meet: whole parts pushed through each other took 140 MB on the product's boxes.
+            sa, sb = spans[a], spans[b]
+            near = block(*(max(sa[k], sb[k]) - gap for k in range(3)), *(min(sa[k + 3], sb[k + 3]) + gap for k in range(3)))
+            try:
+                pa, pb = parts[a] & near, parts[b] & near
+            except Exception as e:
+                _FAILED.append(f"{type(e).__name__}: {e}"[:160])
+                continue
+            if any(q is None or not q.solids() for q in (pa, pb)):
+                continue    # their boxes meet there, the parts don't
+            held = [w for ways, x, y in (("EW", d, 0), ("NS", 0, d))
+                    if _overlap(Pos(x, y, 0) * pb, pa) >= EPS and _overlap(Pos(-x, -y, 0) * pb, pa) >= EPS for w in ways]
             if held:
                 out.append({"parts": [a, b], "sides": held})
     return out
