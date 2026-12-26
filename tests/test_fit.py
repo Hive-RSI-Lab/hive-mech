@@ -731,3 +731,41 @@ def test_a_part_with_no_height_still_draws(board, tmp_path):
     b = with_part(board, "X9", "lib:FLAT", [5, 5, 8, 8], [1.6, 1.6])
     render(b, {"base": t.base()}, tmp_path / "r", views=["top"])
     assert list((tmp_path / "r").glob("*.png"))
+
+
+def _box(board, **kw):
+    t = Tray(board, **kw)
+    return {"base": t.cut_ports(t.base()), "lid": t.lid()}
+
+
+def test_a_lid_with_no_gap_fails(board):
+    for gap, want in ((0.0, ["parts_gap"]), (0.25, [])):
+        r = fit.check(board, _box(board, lip=(3.0, 1.2, gap)), skip=NO_BUTTON)
+        assert names_failing(r) == want, fit.summary(r)
+    # A flange that rests on one side has play the other way: not tight.
+    a, b = block(0, 0, 0, 10, 10, 10), block(10, 0, 0, 20, 10, 10)
+    assert fit._tight({"a": a, "b": b}, 0.1) == []
+
+
+def test_a_guessed_height_that_matters_fails(board):
+    import copy
+    parts = _box(board)
+    b = copy.deepcopy(board)
+    c1 = b.part("C1")          # 11.5 mm tall; read as the 5 mm guess it would pass under any lid
+    c1.z, c1.height_from = [1.6, 6.6], "guess"
+    r = fit.check(b, parts, skip=NO_BUTTON)
+    assert names_failing(r) == ["heights_known"]
+    assert [g["ref"] for g in next(c for c in r["checks"] if c["name"] == "heights_known")["guessed"]] == ["C1"]
+    parts_open = {"base": parts["base"]}      # nothing over it: the guess decides nothing
+    assert names_failing(fit.check(b, parts_open, only={"heights_known"})) == []
+    b = copy.deepcopy(board)
+    b.part("J1").height_from = "guess"        # a port's opening is cut round its height
+    assert names_failing(fit.check(b, parts, only={"heights_known"})) == ["heights_known"]
+
+
+def test_an_open_base_gets_through_the_print_checks(board):
+    from build123d import Shell
+    parts = _box(board)
+    parts["base"] = Shell(parts["base"].faces())
+    r = fit.check(board, parts, printed=parts, skip=NO_BUTTON)
+    assert "solid_base" in names_failing(r)

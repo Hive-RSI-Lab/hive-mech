@@ -72,7 +72,8 @@ def test_ports_and_top_access(tiny):
     o = j1.opening()
     assert o[1] - o[0] == pytest.approx(12.4) and o[3] - o[2] >= 6.6
     assert tiny.top_access == ["SW1"]
-    assert any("J1" in w for w in tiny.warnings)  # no model, no H<n>: a guess, said aloud
+    # A USB-C socket lying on the board is a known height, so its opening isn't cut round a 5 mm guess.
+    assert tiny.part("J1").z == [1.6, 4.9] and tiny.part("J1").height_from == "table"
 
 
 def test_json_round_trip(tiny, tmp_path):
@@ -329,3 +330,59 @@ def test_board_command_makes_the_output_folder(tmp_path):
     _box_with_top(tmp_path, """(gr_line (start 60 0) (end 0 0) (layer "Edge.Cuts"))""")
     out = tmp_path / "new" / "deep" / "board.json"
     assert main(["board", str(tmp_path / "t.kicad_pcb"), "-o", str(out)]) == 0 and out.exists()
+
+
+def test_heights_the_table_knows():
+    from mech.kicad import _table_height
+    for name, want in (("USB_C_Receptacle_HRO_TYPE-C-31-M-12", (3.3, "table")), ("USB-C_SMD-TYPE-C-31-M-12_1", (3.3, "table")),
+                       ("USB_C_Receptacle_Vertical", (5.0, "guess")), ("USB_C_Plug_Molex_105444", (5.0, "guess")),
+                       ("TestPoint_Pad_D1.0mm", (0.0, "table")), ("Fiducial_1mm_Mask2mm", (0.0, "table")),
+                       ("TestPoint_Loop_D2.60mm", (5.0, "guess")), ("CP_Radial_D8.0mm_P3.50mm", (5.0, "guess"))):
+        assert _table_height(name) == want, name
+
+
+def test_connectors_known_by_their_library():
+    from mech.kicad import is_connector
+    yes = [("LAN_CON1", "OLIMEX_Connectors-FP:RJLBC-060TC1"), ("MICRO_SD1", "OLIMEX_Connectors-FP:TFC-WXCP11-08-LF"),
+           ("BAT1", "Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal"), ("K1", "lib:RJ45-TH_HR911105A"), ("K1", "lib:Micro-SD-Card_DM3AT")]
+    no = [("U1", "Package_SO:SOIC-8"), ("C1", "Capacitor_THT:CP_Radial_D8.0mm"), ("U3", "RF_Module:ESP32-WROOM-32")]
+    assert [x for x in yes if not is_connector(*x)] == []
+    assert [x for x in no if is_connector(*x)] == []
+
+
+def _jack(tmp_path, name):
+    """The tiny board with a 16 x 15.7 mm part standing 5.7 mm past its E edge."""
+    fp = f'''	(footprint "{name}"
+		(layer "F.Cu")
+		(at 147.85 100)
+		(property "Reference" "K9")
+		(attr through_hole)
+		(fp_rect (start -7.85 -4) (end 7.85 4) (layer "F.CrtYd"))
+	)
+'''
+    src = (FIXTURES / "tiny.kicad_pcb").read_text().rstrip()
+    b = read_board(FIXTURES / "tiny.kicad_pcb")
+    ox, oy = b.kicad_origin
+    fp = fp.replace("147.85 100", f"{ox + b.size[0] + 5.7 - 7.85} {oy - 15}")
+    out = tmp_path / "jack.kicad_pcb"
+    out.write_text(src[:-1] + fp + ")\n")
+    return read_board(out)
+
+
+def test_a_part_past_the_edge_is_a_port_or_is_named(tmp_path):
+    from mech.kicad import past_edge
+    b = _jack(tmp_path, "lib:LBC-060TC1")     # nothing in the name says connector
+    assert [(p.ref, e, mm) for p, e, mm in past_edge(b)] == [("K9", "E", 5.7)]
+    assert any("K9" in w and "add_port" in w for w in b.warnings)
+    q = b.add_port("K9")
+    assert (q.edge, q.overhang, q.plane) == ("E", 5.7, b.size[0] + 5.7) and past_edge(b) == []
+    b = _jack(tmp_path, "OLIMEX_Connectors-FP:RJLBC-060TC1")
+    assert b.port("K9").edge == "E" and past_edge(b) == []
+    assert past_edge(_jack(tmp_path, "RF_Module:ESP32-WROOM-32")) == []     # its antenna end: inside the case
+
+
+def test_set_height_moves_the_port_too(tiny):
+    import copy
+    b = copy.deepcopy(tiny)
+    b.set_height("J1", 3.26)
+    assert b.part("J1").z == [1.6, 4.86] == b.port("J1").face[2:] and b.part("J1").height_from == "override"

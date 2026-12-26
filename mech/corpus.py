@@ -38,6 +38,7 @@ from build123d import Plane, Polygon, Pos, Shell, extrude
 
 from .box import block, cylinder
 from .cli import ROOT, printed_parts, run_script
+from .kicad import Part
 
 EXAMPLES = ROOT / "examples"
 # Known good: each passes every fit check, and a review of its build says it
@@ -184,6 +185,54 @@ def roofed_over(c: Case):
 def open_mesh(c: Case):
     """The base as an open mesh reads in, faces and no solid: it overlaps everything by nothing."""
     return c.assembled({**c.parts, c.base: Shell(c.parts[c.base].faces())}), f"solid_{c.base}"
+
+
+def lid_no_gap(c: Case):
+    """The lid's lip as wide as the box inside: a pad on the lid out to the base's wall on two facing sides, touching both."""
+    if c.lid not in c.parts or c.base not in c.parts or c.lid == c.base:
+        return None
+    base = c.parts[c.base]
+    bb = base.bounding_box()
+    z0, z1 = bb.max.Z - 1.0, bb.max.Z
+    for f in (0.5, 0.3, 0.7, 0.2, 0.8):     # a stretch of both walls' tops with no opening in it
+        y = bb.min.Y + f * (bb.max.Y - bb.min.Y)
+        walls = [block(a, y - 2, z0, b, y + 2, z1) & base
+                 for a, b in ((bb.min.X - 1, bb.min.X + 8), (bb.max.X - 8, bb.max.X + 1))]
+        if any(w is None or not w.solids() for w in walls):
+            continue
+        x0, x1 = walls[0].bounding_box().max.X, walls[1].bounding_box().min.X
+        pads = (block(x0, y - 2, z0, x0 + 3, y + 2, z1) + block(x1 - 3, y - 2, z0, x1, y + 2, z1)) - base
+        return c.assembled(_with(c, c.lid, pads)), "parts_gap"
+    return None
+
+
+def height_guessed(c: Case):
+    """A tall part nobody gave a height, under the lid: the reader's 5 mm guess stands."""
+    top = [p for p in c.board.parts if p.side == "top" and not p.footprint.startswith("enclosure:")
+           and min(p.bbox[2] - p.bbox[0], p.bbox[3] - p.bbox[1]) > 4.0 and p.z[1] > p.z[0]
+           and p.ref not in {q.ref for q in c.board.ports}]
+    if not top or c.lid not in c.parts:
+        return None
+    b = copy.deepcopy(c.board)
+    p = b.part(max(top, key=lambda q: q.z[1]).ref)
+    lid = c.parts[c.lid].bounding_box().max.Z
+    p.z, p.height_from = [b.thickness, max(b.thickness + 5.0, lid - 8.0)], "guess"
+    return c.assembled(dict(c.parts), b), "heights_known"
+
+
+def jack_unnoticed(c: Case):
+    """An RJ45 under a name the reader doesn't know, 5.7 mm past the edge, and no port for it."""
+    b = copy.deepcopy(c.board)
+    taken = {q.edge for q in b.ports}
+    e = next((e for e in "ESWN" if e not in taken), None)
+    if e is None:
+        return None
+    (w, d), t = b.size, b.thickness
+    box = {"E": [w - 10, d / 2 - 8, w + 5.7, d / 2 + 8], "W": [-5.7, d / 2 - 8, 10, d / 2 + 8],
+           "S": [w / 2 - 8, -5.7, w / 2 + 8, 10], "N": [w / 2 - 8, d - 10, w / 2 + 8, d + 5.7]}[e]
+    b.parts.append(Part("LAN1", "", "planted:LBC-060TC1", "top", (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, 0.0,
+                        box, [t, t + 13.3], "override", True))
+    return c.assembled(dict(c.parts), b), "edge_parts"
 
 
 def pilot_filled(c: Case):
@@ -383,7 +432,8 @@ def thin_fin(c: Case):
 
 
 FAULTS: dict[str, Plant] = {f.__name__: f for f in (
-    port_blocked, port_deep, standoff_short, hole_moved, board_unheld, roofed_over, open_mesh, pilot_filled, lid_short, board_tight, board_hit, lid_hits_part,
+    port_blocked, port_deep, standoff_short, hole_moved, board_unheld, roofed_over, open_mesh, lid_no_gap, height_guessed,
+    jack_unnoticed, pilot_filled, lid_short, board_tight, board_hit, lid_hits_part,
     floor_hits_leads, parts_overlap, added_hits_part, top_access_covered, button_forgotten,
     button_short, too_big_for_bed,
     overhang, long_bridge, ledge, island, thin_fin)}
