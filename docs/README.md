@@ -274,6 +274,15 @@ lid lifted, `top.png` the top view, and `port-<edge>.png` one view per edge
 with ports, where each connector (blue) should be framed by its opening.
 Look at them: the checks only catch what they measure.
 
+### Problems with their spots: `mech marks`
+
+`mech marks PART.step [--rot X Y Z] [--nozzle MM] [-o FILE]` runs the wall,
+overhang and bridge checks on one part and writes `PART.marks.json` next to
+it, one row per problem: what is wrong, the measured value, the limit, and
+where on the part (`at`, in the CAD's own mm, Z up). `level` is `stop` for a
+problem that needs a change and `look` for one to look at. `--rot` turns the
+part to the way it prints; the spots stay in the CAD's own position.
+
 ## Things to know
 
 - Use PETG or ASA, not PLA, near anything warm (an amplifier's heatsink
