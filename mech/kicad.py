@@ -328,10 +328,18 @@ class Board:
 
 
 def load(path: str | os.PathLike) -> Board:
-    """A board from a .kicad_pcb (read now) or a board.json (read back)."""
+    """A board from a .kicad_pcb (read now) or a board.json (read back). A
+    height that was a guess when the json was written, and that its name says
+    by now, is that one: a pinned board gains what the table has learnt."""
     p = Path(path)
     if p.suffix == ".json":
-        return Board.from_dict(json.loads(p.read_text(encoding="utf-8")))
+        board = Board.from_dict(json.loads(p.read_text(encoding="utf-8")))
+        for q in board.parts:
+            h, how = _table_height(q.footprint.split(":", 1)[-1])
+            if q.height_from == "guess" and how != "guess":
+                board.set_height(q.ref, h).height_from = how
+                board.warnings = [w for w in board.warnings if not w.startswith(f"{q.ref} (") or "guessed" not in w]
+        return board
     return read_board(p)
 
 

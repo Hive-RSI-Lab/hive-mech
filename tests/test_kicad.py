@@ -381,6 +381,22 @@ def test_a_part_past_the_edge_is_a_port_or_is_named(tmp_path):
     assert past_edge(_jack(tmp_path, "RF_Module:ESP32-WROOM-32")) == []     # its antenna end: inside the case
 
 
+def test_a_board_json_gains_heights_learnt_since(tmp_path):
+    """The Lite board's pin was written when its USB-C socket's height was still a guess."""
+    pinned = ROOT / "examples/product/boards/lite-main.json"
+    d = json.loads(pinned.read_text())
+    j1 = next(p for p in d["parts"] if p["ref"] == "J1")
+    j1.update(z=[1.6, 6.6], height_from="guess")
+    d["parts"].append({**j1, "ref": "J99", "footprint": "aiee:NOBODY_KNOWS_1"})
+    d["warnings"] = ["J1 (USB-C_SMD-TYPE-C-31-M-12_1): no model or known height; guessed 5.0 mm", "J99 (NOBODY_KNOWS_1): no model or known height; guessed 5.0 mm"]
+    f = tmp_path / "old.json"
+    f.write_text(json.dumps(d))
+    b = load(f)
+    assert (b.part("J1").z, b.part("J1").height_from) == ([1.6, 4.9], "table") and b.port("J1").face[2:] == [1.6, 4.9]
+    assert (b.part("J99").z, b.part("J99").height_from) == ([1.6, 6.6], "guess")
+    assert len(b.warnings) == 1 and b.warnings[0].startswith("J99")
+
+
 def test_set_height_moves_the_port_too(tiny):
     import copy
     b = copy.deepcopy(tiny)
