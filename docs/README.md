@@ -44,14 +44,19 @@ also prints a one-line summary and a warning for every height it guessed.
     the folder `MECH_KICAD_3DMODELS` names, else in the newest KiCad under
     `HIVE_TOOLS`; with neither, set it, or most heights come from the table.
   - `name`: an `H<n>` in the footprint's name.
-  - `table`: a common package.
-  - `guess`: 5 mm, with a warning.
+  - `table`: a common package, a USB-C socket lying on the board, or bare copper (a test pad, a fiducial: 0).
+  - `guess`: 5 mm, with a warning. The fit check's `heights_known` fails one that decides something.
   - `override`: your heights file.
 - **ports**: connectors within 2 mm of the outline box's edge, each with the
   `edge` (W E S N), the `face` rectangle, and a `kind` (`usb-c`,
   `usb-micro`, `usb-a`, `terminal`, `generic`). The kind sets the opening
   the mating plug needs (`Port.opening()`) and how deep the face may sit
   behind the outside (`kicad.PLUGS`).
+  A connector is known by its reference (J, P, CN, X, USB), its footprint's
+  name or its library's. A part the reader took for something else and that
+  stands 2 mm or more past the edge gets a warning, and `edge_parts` fails:
+  `board.add_port("LAN1")` in `build` makes it a port (`edge=`, `kind=` if
+  they aren't the nearest edge and what the name says).
 - **top_access**: switches, LEDs, IR receivers, displays, and connectors that
   mate from above. Each one needs a decision: a button, a light pipe, a
   window, a slot, or nothing. The fit check fails a switch or a connector
@@ -87,7 +92,8 @@ When `BOARD` is the `.kicad_pcb` itself, `mech build` and `mech fit` apply
 heights as they read it: `--heights FILE` (repeatable), else the script's
 `HEIGHTS = "heights.json"` (or a list; `[]` for none), else `heights.json`
 and `<pcb>.heights.json` beside the script if they exist. A `board.json`
-already holds its heights (`mech board --heights`).
+already holds its heights (`mech board --heights`); to correct one in
+`build`, `board.set_height("J1", 3.26)`, before anything is cut.
 
 ## 2. Write the enclosure
 
@@ -196,6 +202,9 @@ alone. The checks:
 | board_clear | the board slab touches nothing; a peg may stand in a mounting hole that is wider than it |
 | board_gap | nothing comes within 0.1 mm of the board's edge (`FIT = {"min_gap": ...}`): a wall that only touches it passes board_clear, but a printed box won't take the board |
 | parts_apart | base, lid and buttons don't overlap as assembled |
+| parts_gap | no two parts are a dead fit: one pushed 0.1 mm (`min_gap`) sideways doesn't run into the other on both sides. A lid whose lip is as wide as the box passes parts_apart, but won't go in. Two pieces glued or pressed together on purpose: `"skip": {"parts_gap": "why"}` |
+| heights_known | no part whose height the reader guessed (5 mm) decides anything: a port, whose opening is cut to it, or a part with plastic within 10 mm over the guess (surface parts up to 4 mm wide don't count). Give the datasheet's height in `heights.json` or with `board.set_height` |
+| edge_parts | no part stands 2 mm or more past the board's edge without being a port: a jack or card slot under a name the reader doesn't know. Radio modules, whose antenna end stands out, and switches don't count. `board.add_port(ref)`, or skip it with the reason |
 | lid_covers | from above, the lid's outline and the base's wall tops cover the base's whole plan: no strip left open over the cavity (holes cut into the lid don't count, nor a fit gap under 1 mm round a lid that drops inside the walls). Only with a `base` and a `lid` part; `FIT = {"lid": ..., "base": ...}` names others |
 | added_parts_clear | what the script added with `board.add_box` doesn't sit inside one of the board's own parts or its leads. Only when something was added |
 | parts_clear | no part's box, and no through-hole lead under the board, runs into the enclosure. A hit names the piece it runs into and where (`at_mm`) |
@@ -378,10 +387,11 @@ the STLs.
   fit check catches (mech/corpus.py). The corpus is five known-good boxes
   (examples/tiny on the tests' board, the lite-main stand-in, and the
   product's own Lite, Plus and Ultra as pinned, Ultra with ultra-front
-  behind its front panel), and about twenty faults planted
+  behind its front panel), and over twenty faults planted
   on each in code at run time: a port closed or at the bottom of a deep
   collar, a standoff short or off its hole, the screw hole left out, the
-  lid short, a wall tight on the board, a rib into the board, the lid or
+  lid short, a lid with no gap to the walls, a tall part whose height was
+  only guessed, a jack past the edge the reader took for no port, a wall tight on the board, a rib into the board, the lid or
   floor into a part, two parts in each other, an added heatsink on a part,
   a switch sealed under the lid, a part longer than the bed, and beside a
   printed part on the bed an overhang, a long bridge, a ledge, an island in

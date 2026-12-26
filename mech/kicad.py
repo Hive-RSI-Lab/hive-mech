@@ -45,7 +45,12 @@ from .sexpr import find, find_all, head, value
 EDGE_TOL = 2.0  # mm: a connector this close to the outline's box faces that edge
 
 _CONN_REF = re.compile(r"^(J|P|CN|X|USB|XS|XP)\d", re.I)
-_CONN_FP = re.compile(r"conn|usb|jack|rca|header|terminal|barrel|hdmi|rj45|dc[-_]?jack|socket|banana|xlr|audio", re.I)
+_CONN_FP = re.compile(r"conn|usb|jack|rca|header|terminal|barrel|hdmi|rj[-_]?(?:45|11|12|lb)|dc[-_]?jack|socket|banana|xlr|audio"
+                      r"|(?:micro|mini|\b)[-_]?sd[-_]?(?:card|slot)|(?:^|[-_])(?:tfc?|sd)[-_]?card", re.I)
+# The library says it too: Olimex keeps an RJ45 as OLIMEX_Connectors-FP:RJLBC-060TC1, LAN_CON1.
+_CONN_LIB = re.compile(r"connector", re.I)
+# Parts that stand out past the board and stay inside the case: a radio module's antenna end.
+_ANTENNA_FP = re.compile(r"antenna|(?:^|[-_:])ant(?:[-_]|\d|$)|rf[-_]?module|esp32|esp8266|esp-?\d\d|wroom|wrover|nrf5|rfm\d|wifi|bluetooth|(?:^|[-_:])ble", re.I)
 _TOP_REF = re.compile(r"^(SW|S|BTN|LED|DS|ENC|RV|DISP|LCD|IR)\d", re.I)
 _TOP_FP = re.compile(r"\bsw[-_]|switch|button|tact|led|encoder|irm|ir[-_]?recv|display|oled|lcd|pot", re.I)
 # Connectors whose plug comes down from above, not in through a wall: pin
@@ -70,6 +75,10 @@ _H_HINT = re.compile(r"(?:^|[-_])H(\d+(?:\.\d+)?)(?=[-_.]|$)")
 
 # Heights in mm by footprint name, when no model or H<n> says.
 _HEIGHTS = [
+    # Copper and ink, nothing standing on the board.
+    (re.compile(r"^TestPoint_(?:Pad|THTPad|Plated)|^Fiducial|^SolderJumper|^NetTie|^Tag-Connect", re.I), 0.0),
+    # A USB-C receptacle lying on the board: the shell is 3.16 by the USB-IF's drawing, 3.26 seated (HRO TYPE-C-31-M-12).
+    (re.compile(r"^(?!.*(?:vertical|plug|upright)).*(?:usb[-_]?c(?![a-z])|usb[-_]?type[-_]?c|type-c-31)", re.I), 3.3),
     (re.compile(r"0201|0402"), 0.5),
     (re.compile(r"0603|1608Metric"), 0.9),
     (re.compile(r"0805|2012Metric"), 1.3),
@@ -217,6 +226,37 @@ class Board:
         self.parts.append(p)
         return p
 
+    def set_height(self, ref: str, above: float, below: float | None = None) -> Part:
+        """The part's real height over its side of the board (a datasheet's
+        seated height), for a board read back from a board.json: as a
+        heights file does for a .kicad_pcb. Its port's face moves with it.
+        below: how far its leads stick out past the other face."""
+        p = self.part(ref)
+        p.z = [-above, 0.0] if p.side == "bottom" else [self.thickness, round(self.thickness + above, 3)]
+        p.height_from = "override"
+        if below is not None:
+            p.under = below
+        for q in self.ports:
+            if q.ref == ref:
+                q.face[2:] = p.z
+        return p
+
+    def add_port(self, ref: str, edge: str | None = None, kind: str | None = None) -> Port:
+        """Make part `ref` a port: something is plugged into it through the
+        wall at `edge` (W E S N; the one it is nearest to unless given), so
+        cut_ports opens the wall and port_<ref> checks it. kind: a key of
+        PLUGS, else what its name says."""
+        p = self.part(ref)
+        b = p.bbox
+        gaps = edge_gaps(p, self.size)
+        edge = edge or min(gaps, key=gaps.get)
+        name = p.footprint.split(":", 1)[-1]
+        kind = kind or next((k for rx, k in _KINDS if rx.search(name) or rx.search(p.value)), "generic")
+        u = (b[1], b[3]) if edge in "WE" else (b[0], b[2])
+        q = Port(ref, edge, [*u, *p.z], {"W": b[0], "E": b[2], "S": b[1], "N": b[3]}[edge], round(-gaps[edge], 3), p.side, kind)
+        self.ports = [o for o in self.ports if o.ref != ref] + [q]
+        return q
+
     def add_cone(self, name: str, ref: str | None = None, half_angle: float = 30.0, axis="+z",
                  apex: tuple | None = None, r0: float | None = None, length: float | None = None,
                  through=(), note: str = "") -> Keepout:
@@ -288,10 +328,18 @@ class Board:
 
 
 def load(path: str | os.PathLike) -> Board:
-    """A board from a .kicad_pcb (read now) or a board.json (read back)."""
+    """A board from a .kicad_pcb (read now) or a board.json (read back). A
+    height that was a guess when the json was written, and that its name says
+    by now, is that one: a pinned board gains what the table has learnt."""
     p = Path(path)
     if p.suffix == ".json":
-        return Board.from_dict(json.loads(p.read_text(encoding="utf-8")))
+        board = Board.from_dict(json.loads(p.read_text(encoding="utf-8")))
+        for q in board.parts:
+            h, how = _table_height(q.footprint.split(":", 1)[-1])
+            if q.height_from == "guess" and how != "guess":
+                board.set_height(q.ref, h).height_from = how
+                board.warnings = [w for w in board.warnings if not w.startswith(f"{q.ref} (") or "guessed" not in w]
+        return board
     return read_board(p)
 
 
@@ -618,6 +666,38 @@ def _table_height(name: str) -> tuple[float, str]:
 
 # --- the board ----------------------------------------------------------------
 
+def is_connector(ref: str, footprint: str) -> bool:
+    lib, _, name = footprint.rpartition(":")
+    return bool(_CONN_REF.match(ref) or _CONN_FP.search(name) or _CONN_LIB.search(lib))
+
+
+def edge_gaps(part: "Part", size) -> dict:
+    """How far the part's box stays inside each edge of the outline's box; negative past it."""
+    b = part.bbox
+    return {"W": b[0], "E": size[0] - b[2], "S": b[1], "N": size[1] - b[3]}
+
+
+def past_edge(board: "Board", out: float = EDGE_TOL) -> list[tuple["Part", str, float]]:
+    """(part, edge, mm past it) of parts that stand out past the board as a
+    socket does, and that no port names: a jack or card slot the reader
+    didn't know. Not switches (reach_<ref> has those), radio modules (the
+    antenna end stands out and stays inside), or what a script added."""
+    got = []
+    for p in board.parts:
+        if p.footprint.startswith(ADDED) or is_switch(p) or p.z[1] <= p.z[0] or _ANTENNA_FP.search(p.footprint):
+            continue
+        gaps = edge_gaps(p, board.size)
+        edge = min(gaps, key=gaps.get)
+        if gaps[edge] > -out:
+            continue
+        a, b = (p.bbox[1], p.bbox[3]) if edge in "WE" else (p.bbox[0], p.bbox[2])
+        # A script may split one part into several ports (a stacked pair of jacks).
+        if any(q.ref == p.ref or (q.edge == edge and q.face[0] < b and q.face[1] > a) for q in board.ports):
+            continue
+        got.append((p, edge, round(-gaps[edge], 2)))
+    return got
+
+
 def mates_from_above(name: str) -> bool:
     """A connector footprint whose plug comes down onto the board (a
     vertical pin header, socket or IDC header; any connector named
@@ -633,7 +713,7 @@ def plugs_from_above(part: "Part") -> bool:
     name = part.footprint.rpartition(":")[2]
     if _JUMPER_REF.match(part.ref):
         return False
-    return bool(_CONN_REF.match(part.ref) or _CONN_FP.search(name)) and mates_from_above(name)
+    return is_connector(part.ref, part.footprint) and mates_from_above(name)
 
 
 def is_switch(part: "Part") -> bool:
@@ -657,8 +737,7 @@ def switch_edge(part: "Part", size, edge_tol: float = EDGE_TOL) -> str | None:
     that sits at an edge, or one whose handle stands out past the board (a
     slide switch such as the MSK12C02). None for one pressed from above (or
     below, on the board's bottom)."""
-    b = part.bbox
-    gaps = {"W": b[0], "E": size[0] - b[2], "S": b[1], "N": size[1] - b[3]}
+    gaps = edge_gaps(part, size)
     edge = min(gaps, key=gaps.get)
     if gaps[edge] <= -HANDLE_OUT and not is_encoder(part):
         return edge
@@ -732,7 +811,8 @@ def read_board(path: str | os.PathLike, edge_tol: float = EDGE_TOL, heights: dic
     cutouts = [to_loop(lp) for lp in loops[1:]]
     size = [round(max(allx) - min(allx), 4), round(max(ally) - min(ally), 4)]
 
-    holes, parts, ports, top_access = [], [], [], []
+    board = Board(str(path), thickness, outline, cutouts, size, [ox, oy], warnings=warnings)
+    holes, parts, top_access = board.holes, board.parts, board.top_access
     # Absolute: ${KIPRJMOD} expands to this folder, and a relative one would
     # be joined to itself again in _resolve_model, losing every project model.
     pcb_dir = path.absolute().parent   # not resolve(): the models lie beside a linked file, too
@@ -852,22 +932,22 @@ def read_board(path: str | os.PathLike, edge_tol: float = EDGE_TOL, heights: dic
         part = Part(ref, val, lib, side, *tf(fx, fy), frot, bbox, z, how, tht, model_name, round(under, 3))
         parts.append(part)
 
-        is_conn = bool(_CONN_REF.match(ref) or _CONN_FP.search(name))
+        is_conn = is_connector(ref, lib)
         if is_conn:
-            gaps = {"W": bbox[0], "E": size[0] - bbox[2], "S": bbox[1], "N": size[1] - bbox[3]}
+            gaps = edge_gaps(part, size)
             edge = min(gaps, key=gaps.get)
             if mates_from_above(name):
                 if side == "top":
                     top_access.append(ref)
                 if gaps[edge] <= edge_tol:
                     warnings.append(f"{ref} ({name}) at the {edge} edge mates from above: not a port "
-                                    "(a lid slot if a cable goes in; Board.ports to force one)")
+                                    f"(a lid slot if a cable goes in; board.add_port({ref!r}) to make it one)")
             elif gaps[edge] <= edge_tol:
-                u0, u1 = (bbox[1], bbox[3]) if edge in "WE" else (bbox[0], bbox[2])
-                plane = {"W": bbox[0], "E": bbox[2], "S": bbox[1], "N": bbox[3]}[edge]
-                kind = next((k for rx, k in _KINDS if rx.search(name) or rx.search(val)), "generic")
-                ports.append(Port(ref, edge, [u0, u1, z[0], z[1]], plane, round(-gaps[edge], 3), side, kind))
+                board.add_port(ref, edge)
         if not is_conn and (_TOP_REF.match(ref) or _TOP_FP.search(name)) and not ref.upper().startswith(("R", "C", "L")):
             top_access.append(ref)
 
-    return Board(str(path), thickness, outline, cutouts, size, [ox, oy], holes, parts, ports, top_access, warnings)
+    for p, edge, mm in past_edge(board):
+        warnings.append(f"{p.ref} ({p.footprint.split(':', 1)[-1]}) stands {mm} mm past the {edge} edge and isn't a port: "
+                        f"board.add_port({p.ref!r}) if something plugs in there")
+    return board

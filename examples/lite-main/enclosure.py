@@ -16,6 +16,7 @@ PRINT = {"lid": "flip", "btn_SW1": "flip", "btn_SW2": "flip", "btn_SW3": "flip"}
 
 
 def build(board):
+    board.set_height("J1", 3.26)   # HRO TYPE-C-31-M-12, from its drawing; the pinned board.json has a guess
     t = Tray(board, wall=2.0, standoff=5.0, gap=0.6, top_clear=2.0)
     base = t.cut_ports(t.base())
     base = t.window(base, "U9", "S")

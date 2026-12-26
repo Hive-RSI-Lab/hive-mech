@@ -89,13 +89,15 @@ from build123d import Axis, CenterOf, Compound, Cylinder, Face, Kind, Part, Poly
 
 from .assemble import way_in
 from .box import block, cylinder, keepout_solid
-from .kicad import ADDED, ROUND, Board, is_encoder, is_switch, plugs_from_above, switch_edge, top_plug
+from .kicad import ADDED, ROUND, Board, is_encoder, is_switch, past_edge, plugs_from_above, switch_edge, top_plug
 
 EPS = 0.01  # mm^3: an overlap smaller than this is touching, not hitting
 PETG = 1.27  # g/cm^3
 MAX_PLAY = 1.0  # mm between a switch and the cap that works it
 MAX_SHAFT = 20.0  # mm an encoder's shaft can stand out of a body drawn without it
 KNOB_RING = 10.0  # mm across, round the shaft: the wall of a knob's bore is within it
+GUESS_ROOM = 10.0  # mm over a part of guessed height that must be free before the guess stops mattering
+SMALL = 4.0  # mm: a surface part no wider than this is lower than the reader's guess
 MIN_BORE = 3.0    # mm of a knob's bore that takes hold of a shaft
 
 
@@ -161,6 +163,65 @@ def _rests(board: Board, parts: list, reach: float = 0.5) -> tuple[bool, dict]:
     gaps = [b - a for a, b in zip(turns, turns[1:])] + ([turns[0] + 2 * math.pi - turns[-1]] if turns else [])
     return bool(turns) and max(gaps) <= math.pi + 1e-6, {
         "under_mm2": round(area, 1), "within_mm": reach, "around_middle": bool(turns) and max(gaps) <= math.pi + 1e-6}
+
+
+def _guessed(board: Board, parts: dict) -> list:
+    """The parts whose guessed height decides something: a port's (its opening
+    is cut round the guess), and one with plastic close enough over it that
+    the real part could run into it."""
+    ports, out = {q.ref for q in board.ports}, []
+    spans = {n: _span(e) for n, e in parts.items()}
+    for p in board.parts:
+        if p.height_from != "guess" or p.z[1] <= p.z[0]:
+            continue
+        if p.ref in ports:
+            out.append({"ref": p.ref, "guess_mm": round(p.z[1] - p.z[0], 2), "why": "its opening is cut to the guess"})
+            continue
+        x0, y0, x1, y1 = p.bbox
+        if not p.tht and min(x1 - x0, y1 - y0) <= SMALL:
+            continue
+        up = p.side != "bottom"
+        far = p.z[1] + GUESS_ROOM if up else p.z[0] - GUESS_ROOM
+        col = block(x0, y0, p.z[1] if up else far, x1, y1, far if up else p.z[0])
+        sc, room = _span(col), {}
+        for n, e in parts.items():
+            if not _boxes_meet(sc, spans[n], tol=0.0) or _overlap(col, e) < EPS:
+                continue
+            bb = (col & e).bounding_box()
+            room[n] = round(bb.min.Z - p.z[1] if up else p.z[0] - bb.max.Z, 1)
+        if room:
+            near = min(room, key=room.get)
+            out.append({"ref": p.ref, "guess_mm": round(p.z[1] - p.z[0], 2), "why": f"{near} is {room[near]} mm past the guess"})
+    return out
+
+
+def _tight(parts: dict, gap: float) -> list:
+    """Pairs of parts with no play between them: one pushed gap mm runs into
+    the other both ways, east and west or north and south, so it can't have
+    gone in. A touch on one side is a rest (a button's flange on the front
+    wall), and a lid on the walls touches them only from above."""
+    out, names = [], list(parts)
+    d = gap - 0.01
+    spans = {n: _span(parts[n]) for n in names}
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if not _boxes_meet(spans[a], spans[b], tol=gap) or _overlap(parts[a], parts[b]) >= EPS:
+                continue    # apart, or in each other: parts_apart says so
+            # Only the slice where the two meet: whole parts pushed through each other took 140 MB on the product's boxes.
+            sa, sb = spans[a], spans[b]
+            near = block(*(max(sa[k], sb[k]) - gap for k in range(3)), *(min(sa[k + 3], sb[k + 3]) + gap for k in range(3)))
+            try:
+                pa, pb = parts[a] & near, parts[b] & near
+            except Exception as e:
+                _FAILED.append(f"{type(e).__name__}: {e}"[:160])
+                continue
+            if any(q is None or not q.solids() for q in (pa, pb)):
+                continue    # their boxes meet there, the parts don't
+            held = [w for ways, x, y in (("EW", d, 0), ("NS", 0, d))
+                    if _overlap(Pos(x, y, 0) * pb, pa) >= EPS and _overlap(Pos(-x, -y, 0) * pb, pa) >= EPS for w in ways]
+            if held:
+                out.append({"parts": [a, b], "sides": held})
+    return out
 
 
 def board_solid(board: Board, holes: bool = False) -> Part:
@@ -363,7 +424,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
           skip=()) -> dict:
     """parts: name -> build123d Part, assembled. printed: name -> Part as printed (for the bed
     and printability checks). lid, base: which parts lid_covers weighs. printing:
-    mech.printable.check's keyword args. min_gap: board_gap's clearance. only: run just
+    mech.printable.check's keyword args. min_gap: board_gap's clearance, and parts_gap's. only: run just
     the checks of these names (mech score's planted faults each need one). skip: checks
     not to run, by name or with a trailing * as a prefix ("hole_*": a board held by card
     guides, not its holes), and why: {name: reason}. FIT = {"skip": {...}} in a
@@ -417,6 +478,18 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
                 clash.append({"parts": [a, b], "overlap_mm3": round(v, 3)})
     if w("parts_apart"):
         add("parts_apart", not clash, clashes=clash)
+
+    if len(parts) > 1 and w("parts_gap"):
+        tight = _tight(parts, min_gap)
+        add("parts_gap", not tight, min_gap_mm=min_gap, tight=tight)
+
+    if w("heights_known"):
+        g = _guessed(board, parts)
+        add("heights_known", not g, guessed=g)
+
+    if w("edge_parts"):
+        out = [{"ref": p.ref, "edge": e, "past_mm": mm} for p, e, mm in past_edge(board)]
+        add("edge_parts", not out, no_port=out)
 
     hits = []
     pc = w("parts_clear")
@@ -577,6 +650,8 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
         from . import printable
         for name, part in printed.items():
             if only is not None and not {f"{k}_{name}" for k in ("overhang", "bridge", "wall")} & only:
+                continue
+            if _not_solid(part):    # solid_<name> fails it; a surface has no inside to print
                 continue
             for kind, r in printable.check(part, **(printing or {})).items():
                 if only is None and not w(f"{kind}_{name}"):
