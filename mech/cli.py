@@ -9,6 +9,7 @@
                                                  the fit check (and the ledger check)
     mech ledger <enclosure.py>                   the script's design values checked through
                                                  pcb-flow's eng/ ledger alone (mech.ledger)
+    mech marks PART.step [--rot X Y Z] [-o FILE] print problems with their spots, for the 3D view
     mech coupon [-o DIR] [--no-slice]            the test print that calibrates mech/fits.json
     mech coupon --record lip=4 pilot=2 ... [--note N]
                                                  write back what fit on it (mech.coupon)
@@ -396,6 +397,8 @@ def main(argv=None) -> int:
     s.add_argument("--record", nargs="+", metavar="TEST=N",
                    help="what fit, by its number in its test (1 the smallest), e.g. lip=4 pilot=2")
     s.add_argument("--note", default="", help="with --record: the printer and filament")
+    s = sub.add_parser("marks", help="print problems of one part, each with its spot, for the 3D view (mech.marks)")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
     s = sub.add_parser("pin", help="pin the product's committed boards for the score")
     s.add_argument("clone", help="a hifi-receiver clone, e.g. $HIVE_PROJECTS/hifi-receiver-2")
     s.add_argument("--sha", default="HEAD")
@@ -416,6 +419,9 @@ def main(argv=None) -> int:
         return cmd_score(a)
     if a.cmd == "coupon":
         return cmd_coupon(a)
+    if a.cmd == "marks":
+        from .marks import main as mm
+        return mm(a.rest)
     if a.cmd == "pin":
         return cmd_pin(a)
     if a.cmd == "onshape":
