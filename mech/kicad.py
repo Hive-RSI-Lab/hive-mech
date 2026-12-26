@@ -63,6 +63,7 @@ _JUMPER_REF = re.compile(r"^(JP|SJ)\d", re.I)
 _ENCODER_FP = re.compile(r"encoder|(?<![a-z0-9])ec1[12]", re.I)
 _NOT_SWITCH_FP = re.compile(r"^led|irm|ir[-_]?recv|display|oled|lcd", re.I)
 _SIDE_SWITCH_FP = re.compile(r"horizontal|right[-_ ]?angle|angled|side[-_ ]?(?:push|press|actuat)", re.I)
+HANDLE_OUT = 0.5  # a switch this far past the board (mm) is worked through that edge
 _HOLE_FP = re.compile(r"mounting[-_ ]?hole", re.I)
 _HOLE_REF = re.compile(r"^(H|MH)\d", re.I)
 _H_HINT = re.compile(r"(?:^|[-_])H(\d+(?:\.\d+)?)(?=[-_.]|$)")
@@ -652,15 +653,17 @@ def is_encoder(part: "Part") -> bool:
 
 
 def switch_edge(part: "Part", size, edge_tol: float = EDGE_TOL) -> str | None:
-    """The edge (W E S N) a switch named right-angle is pressed through, when
-    it sits at one; None for one pressed from above (or below, on the
-    board's bottom)."""
-    if not _SIDE_SWITCH_FP.search(part.footprint.rpartition(":")[2]):
-        return None
+    """The edge (W E S N) a switch is worked through: one named right-angle
+    that sits at an edge, or one whose handle stands out past the board (a
+    slide switch such as the MSK12C02). None for one pressed from above (or
+    below, on the board's bottom)."""
     b = part.bbox
     gaps = {"W": b[0], "E": size[0] - b[2], "S": b[1], "N": size[1] - b[3]}
     edge = min(gaps, key=gaps.get)
-    return edge if gaps[edge] <= edge_tol else None
+    if gaps[edge] <= -HANDLE_OUT and not is_encoder(part):
+        return edge
+    named = _SIDE_SWITCH_FP.search(part.footprint.rpartition(":")[2])
+    return edge if named and gaps[edge] <= edge_tol else None
 
 
 def top_plug(part: "Part") -> tuple[float, float, float, str | None]:
