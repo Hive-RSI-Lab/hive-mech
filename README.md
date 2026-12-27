@@ -1,6 +1,6 @@
 # hive-mech
 
-A Hive module for mechanical design. Agents use it to make parametric,
+A mechanical design module for [the Hive](https://github.com/ihsan-sa/hive), open-source software that runs a team of AI agents on your own computer. Agents use it to make parametric,
 3D-printable enclosures in code, fitted to KiCad boards:
 
 - read a board's outline, holes, part heights and edge connectors
