@@ -139,7 +139,7 @@ def _round_hole(f: Face, hole_ok: float) -> bool:
     if f.geom_type != GeomType.CYLINDER:
         return False
     try:
-        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from nanocct.BRepAdaptor import BRepAdaptor_Surface
         cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
         axis = cyl.Axis().Direction()
         return abs(axis.Z()) < 0.1 and 2 * cyl.Radius() <= hole_ok

@@ -10,7 +10,7 @@ KiCad 4 and 5, with their `module`s and centre-and-angle arcs, too):
 - holes: mounting holes (MountingHole footprints, or an H/MH reference with
   a plated or bare hole of 2 mm or more), with drill and pad size.
 - parts: every footprint's courtyard box on the board, its side, and its
-  height: from its 3D model (STEP through OCP when the venv has it, VRML
+  height: from its 3D model (STEP through nanocct when the venv has it, VRML
   read directly), else an H<n> in its footprint or model name, else a table
   of common packages, else a guess (height_from says which). A heights file
   (read_heights) overrides any of them: models are often of another part.
@@ -575,10 +575,10 @@ def model_bbox(path: Path) -> tuple | None:
 
 def _step_bbox(path: Path):
     try:
-        from OCP.Bnd import Bnd_Box
-        from OCP.BRepBndLib import BRepBndLib
-        from OCP.STEPControl import STEPControl_Reader
-        from OCP.IFSelect import IFSelect_RetDone
+        from nanocct.Bnd import Bnd_Box
+        from nanocct.BRepBndLib import BRepBndLib
+        from nanocct.STEPControl import STEPControl_Reader
+        from nanocct.IFSelect import IFSelect_RetDone
     except ImportError:
         return None
     r = STEPControl_Reader()

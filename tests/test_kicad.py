@@ -227,6 +227,15 @@ def test_old_model_variable_and_spaced_hole_names(tmp_path, monkeypatch):
     assert all(kicad._HOLE_FP.search(n) for n in ("MountingHole:MountingHole_3.2mm", "x:RPi_Hat_Mounting_Hole", "Mounting-hole"))
 
 
+def test_a_step_models_box_is_read(tmp_path):
+    """A STEP model gives its box: the reader falls back to a guess quietly when the CAD kernel's import breaks."""
+    from build123d import Pos, export_step
+    from mech import kicad
+    from mech.box import block
+    export_step(Pos(1, 2, 0) * block(0, 0, 0, 4, 3, 7.5), str(tmp_path / "a.step"))
+    assert kicad.model_bbox(tmp_path / "a.step") == pytest.approx((1, 2, 0, 5, 5, 7.5), abs=0.01)
+
+
 def test_a_linked_boards_models_lie_beside_the_link(tmp_path, monkeypatch):
     from mech import kicad
     for d in ("real", "link"):

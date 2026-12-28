@@ -443,8 +443,8 @@ def _failing(r: dict) -> set[str]:
     return {x["name"] for x in r["checks"] if not x["ok"]}
 
 
-# Each worker's bases, built once per process (OCP shapes don't pickle, and a
-# fork of a process holding OCP's threads deadlocks: workers are spawned).
+# Each worker's bases, built once per process (OCCT shapes don't pickle, and a
+# fork of a process holding OCCT's threads deadlocks: workers are spawned).
 _LOADED: dict[Path, Case] = {}
 
 
