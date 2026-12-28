@@ -82,6 +82,7 @@ mass.
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import math
 
@@ -418,6 +419,17 @@ def _vol_area(shape) -> float:
         return 0.0
 
 
+def _give_back() -> None:
+    """Hand the memory a check has freed back to the system. OCCT frees a
+    boolean in small pieces and glibc keeps the pages: on nanocct 8.0.2 that
+    is 120 MB after an enclosure's wall sections, and it adds up over a run.
+    Where the C library has no malloc_trim (macOS, musl), this does nothing."""
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (AttributeError, OSError, TypeError):
+        pass
+
+
 def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: float | dict | None = None,
           printed: dict | None = None, lid: str = "lid", base: str = "base",
           printing: dict | None = None, min_gap: float = 0.1, only: set | None = None,
@@ -601,6 +613,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     for name, piece in (("goes_in", base), ("lid_goes_on", lid)):
         if piece not in parts or not w(name):
             continue
+        _give_back()
         r = way_in(board, parts[piece], flip=name == "lid_goes_on")
         if r["way"] == "clash":     # parts_clear, board_clear and board_gap say where
             continue
@@ -653,6 +666,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
                 continue
             if _not_solid(part):    # solid_<name> fails it; a surface has no inside to print
                 continue
+            _give_back()
             for kind, r in printable.check(part, **(printing or {})).items():
                 if only is None and not w(f"{kind}_{name}"):
                     continue
@@ -665,6 +679,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     for name, part in parts.items():
         v = _vol(part) / 1000.0
         mats[name] = {"volume_cm3": round(v, 1), "solid_petg_g": round(v * PETG, 1)}
+    _give_back()
     return {"ok": all(c["ok"] for c in checks), "checks": checks, "top_access": top,
             "skipped": [{"name": k, "reason": skips[k] or "no reason given", "checks": sorted(v)} for k, v in skipped.items()],
             "notes": notes, "material": mats}
