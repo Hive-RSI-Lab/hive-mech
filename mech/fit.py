@@ -83,6 +83,7 @@ mass.
 from __future__ import annotations
 
 import ctypes
+import gc
 import json
 import math
 
@@ -420,10 +421,13 @@ def _vol_area(shape) -> float:
 
 
 def _give_back() -> None:
-    """Hand the memory a check has freed back to the system. OCCT frees a
-    boolean in small pieces and glibc keeps the pages: on nanocct 8.0.2 that
-    is 120 MB after an enclosure's wall sections, and it adds up over a run.
-    Where the C library has no malloc_trim (macOS, musl), this does nothing."""
+    """Free the shapes the last checks are done with, and hand their memory back.
+    From build123d 0.15 every Solid and Part is in a reference cycle (its
+    JointDict points back at it), so it stays until Python's collector runs, and
+    that counts objects, not the kernel's megabytes behind them: 170 MB after one
+    enclosure. glibc then keeps the pages OCCT frees in small pieces, so trim
+    them; where the C library has no malloc_trim (macOS, musl) that is skipped."""
+    gc.collect()
     try:
         ctypes.CDLL(None).malloc_trim(0)
     except (AttributeError, OSError, TypeError):

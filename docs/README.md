@@ -374,8 +374,9 @@ the STLs.
   where no slicer is installed; CI installs it and sets MECH_NEED_SLICER). It prints its peak RSS
   and fails over 800 MB (`MECH_TEST_MB` moves the ceiling); a watcher stops
   the run the moment any of its processes crosses it, rather than letting it
-  swap. It peaks near 450 MB (test_product alone 470 MB, 30 s), most of it
-  build123d/nanocct itself.
+  swap. One product enclosure peaks near 520 MB, 330 of it
+  build123d/nanocct itself. `fit.check` runs Python's collector between its
+  checks: a build123d 0.15 shape stays in memory until that runs.
 - `mech score` is the mean of two halves, each 0-100: the corpus (`--corpus`
   alone), which measures the checks, and the product (`--product` alone),
   which keeps the real product in view. The corpus alone sat near its
