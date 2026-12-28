@@ -19,16 +19,16 @@
 #                                             (a warden runs it into the Hive's tools
 #                                             folder, so checks and turns reuse one)
 #
-# test, score, build and fit (OCP models, renders, a whole suite) wait for
+# test, score, build and fit (CAD models, renders, a whole suite) wait for
 # `hive heavy`'s machine-wide lock inside a Hive turn (at most 10 minutes,
 # then run anyway): give the shell command a timeout to match.
 #
-# The Python environment (build123d with OCP, matplotlib, pytest, shapely):
+# The Python environment (build123d with nanocct, matplotlib, pytest, shapely):
 # the shared one in the Hive's tools folder ($HIVE_TOOLS/mech, made by
 # `mech publish`) when it pins the same requirements.lock, so a check, whose
-# HOME is new and thrown away each time, doesn't download and install OCP
+# HOME is new and thrown away each time, doesn't download and install nanocct
 # again; else a venv in HOME, built from requirements.lock with the Hive's uv
-# on first use (a few minutes: OCP is big). MECH_VENV names a venv to use
+# on first use (a few minutes: nanocct is big). MECH_VENV names a venv to use
 # instead of either. Nothing here installs anything outside HOME but
 # publish's <dir>.
 set -e

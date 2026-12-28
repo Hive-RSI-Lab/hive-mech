@@ -139,7 +139,7 @@ def _round_hole(f: Face, hole_ok: float) -> bool:
     if f.geom_type != GeomType.CYLINDER:
         return False
     try:
-        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from nanocct.BRepAdaptor import BRepAdaptor_Surface
         cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
         axis = cyl.Axis().Direction()
         return abs(axis.Z()) < 0.1 and 2 * cyl.Radius() <= hole_ok
@@ -157,7 +157,7 @@ def _poly(f: Face):
 
 def thin(part: Part, min_wall: float, step: float = 1.0, levels: int = 40) -> list:
     """Where sections of part across z are thinner than min_wall: [x0, y0, z, x1, y1, about how thick]."""
-    from .fit import _section
+    from .fit import _give_back, _section
     bb = part.bounding_box()
     z0, z1 = bb.min.Z + FIRST_LAYER, bb.max.Z - 0.1
     if z1 <= z0:
@@ -171,7 +171,9 @@ def thin(part: Part, min_wall: float, step: float = 1.0, levels: int = 40) -> li
             zs.add(round(z, 3))
     r = min_wall / 2 - 0.01
     rows, seen = [], set()
-    for z in sorted(zs):
+    for i, z in enumerate(sorted(zs)):
+        if i % 8 == 7:
+            _give_back()
         for f in _section(part, z, fill=False):
             p = _poly(f)
             rest = p.difference(p.buffer(-r, join_style="mitre").buffer(r))

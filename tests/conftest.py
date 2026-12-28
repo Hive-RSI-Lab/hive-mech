@@ -13,7 +13,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # prints its peak RSS and fails when it passes the ceiling; MECH_TEST_MB moves it.
 # A watcher stops it the moment it crosses (issue #22: a branch without that
 # fix ran test_product to 4.3 GB for 19 minutes and thrashed the Hive): a
-# separate process, since OCP holds the GIL through a long boolean.
+# separate process, since OCCT holds the GIL through a long boolean.
 
 CEILING_MB = int(os.environ.get("MECH_TEST_MB", "800"))
 

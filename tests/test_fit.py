@@ -769,3 +769,13 @@ def test_an_open_base_gets_through_the_print_checks(board):
     parts["base"] = Shell(parts["base"].faces())
     r = fit.check(board, parts, printed=parts, skip=NO_BUTTON)
     assert "solid_base" in names_failing(r)
+
+
+def test_a_finished_check_frees_its_shapes():
+    """A build123d 0.15 Solid is in a reference cycle: with the collector not run, the kernel's memory piles up."""
+    import weakref
+    part = fit.block(0, 0, 0, 10, 10, 2) - fit.block(2, 2, -1, 4, 4, 3)
+    gone = weakref.ref(part)
+    del part
+    fit._give_back()
+    assert gone() is None

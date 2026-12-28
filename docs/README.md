@@ -13,12 +13,12 @@ mech build enclosure/lite.py        # STL + STEP + fit check + renders in enclos
 
 `mech` here means `$HIVE_MODULES/hive-mech/bin/mech` (the module's install
 folder). It runs on the shared Python environment in the Hive's tools
-folder (`/hive/tools/mech`, build123d with OCP, matplotlib, pytest, and
+folder (`/hive/tools/mech`, build123d with nanocct, matplotlib, pytest, and
 PrusaSlicer) when that pins the same `requirements.lock`. Otherwise, on
 first use, it builds its own venv in `~/.cache/mech` with the Hive's uv.
-That takes a few minutes, because OCP is a large download. A Hive check
+That takes a few minutes, because nanocct is a large download. A Hive check
 starts with an empty HOME every time, so without the shared copy every
-check would install OCP again. After a change to `requirements.lock`, a
+check would install nanocct again. After a change to `requirements.lock`, a
 warden runs `bin/mech publish /hive/tools` (the tools folder is read-only
 to agents) so the shared copy pins the new lock; until then everyone
 falls back to their own venv. Nothing gets installed outside your HOME,
@@ -316,7 +316,7 @@ part to the way it prints; the spots stay in the CAD's own position.
   shows up in `parts_clear`.
 - build123d's `Text()` can hang for minutes looking for fonts, so leave
   embossed labels out or give it a font file path.
-- Other build123d (0.13) traps: `Cylinder(..., align=...)` wants `Align`
+- Other build123d (0.15) traps: `Cylinder(..., align=...)` wants `Align`
   values, not strings; a `Box` with a negative size raises
   `Standard_DomainError`; an extrude goes along the face's normal, so on
   `Plane.YZ`/`Plane.XZ` it can go the other way from what you expect, and
@@ -374,8 +374,9 @@ the STLs.
   where no slicer is installed; CI installs it and sets MECH_NEED_SLICER). It prints its peak RSS
   and fails over 800 MB (`MECH_TEST_MB` moves the ceiling); a watcher stops
   the run the moment any of its processes crosses it, rather than letting it
-  swap. It peaks near 450 MB (test_product alone 470 MB, 30 s), most of it
-  build123d/OCP itself.
+  swap. One product enclosure peaks near 520 MB, 330 of it
+  build123d/nanocct itself. `fit.check` runs Python's collector between its
+  checks: a build123d 0.15 shape stays in memory until that runs.
 - `mech score` is the mean of two halves, each 0-100: the corpus (`--corpus`
   alone), which measures the checks, and the product (`--product` alone),
   which keeps the real product in view. The corpus alone sat near its

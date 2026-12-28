@@ -82,6 +82,8 @@ mass.
 """
 from __future__ import annotations
 
+import ctypes
+import gc
 import json
 import math
 
@@ -418,6 +420,20 @@ def _vol_area(shape) -> float:
         return 0.0
 
 
+def _give_back() -> None:
+    """Free the shapes the last checks are done with, and hand their memory back.
+    From build123d 0.15 every Solid and Part is in a reference cycle (its
+    JointDict points back at it), so it stays until Python's collector runs, and
+    that counts objects, not the kernel's megabytes behind them: 170 MB after one
+    enclosure. glibc then keeps the pages OCCT frees in small pieces, so trim
+    them; where the C library has no malloc_trim (macOS, musl) that is skipped."""
+    gc.collect()
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (AttributeError, OSError, TypeError):
+        pass
+
+
 def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: float | dict | None = None,
           printed: dict | None = None, lid: str = "lid", base: str = "base",
           printing: dict | None = None, min_gap: float = 0.1, only: set | None = None,
@@ -601,6 +617,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     for name, piece in (("goes_in", base), ("lid_goes_on", lid)):
         if piece not in parts or not w(name):
             continue
+        _give_back()
         r = way_in(board, parts[piece], flip=name == "lid_goes_on")
         if r["way"] == "clash":     # parts_clear, board_clear and board_gap say where
             continue
@@ -653,6 +670,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
                 continue
             if _not_solid(part):    # solid_<name> fails it; a surface has no inside to print
                 continue
+            _give_back()
             for kind, r in printable.check(part, **(printing or {})).items():
                 if only is None and not w(f"{kind}_{name}"):
                     continue
@@ -665,6 +683,7 @@ def check(board: Board, parts: dict, bed=(220.0, 220.0, 250.0), max_recess: floa
     for name, part in parts.items():
         v = _vol(part) / 1000.0
         mats[name] = {"volume_cm3": round(v, 1), "solid_petg_g": round(v * PETG, 1)}
+    _give_back()
     return {"ok": all(c["ok"] for c in checks), "checks": checks, "top_access": top,
             "skipped": [{"name": k, "reason": skips[k] or "no reason given", "checks": sorted(v)} for k, v in skipped.items()],
             "notes": notes, "material": mats}
